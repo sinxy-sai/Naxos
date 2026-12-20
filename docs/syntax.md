@@ -1,0 +1,223 @@
+# Naxos 0.1 语法文档
+
+本手册描述 [当前编译器](../naxos/compiler.py) 接受的语言。每段标记为 `naxos` 的完整程序都可以单独保存为 `.nax` 文件。运行方法见 [快速开始](../README.md)。
+
+## 1. 一个完整程序
+
+```naxos
+fn main() {
+    let answer = sum_to(9);
+    print("sum = " + text(answer));
+}
+
+fn sum_to(n: int) -> int {
+    let mut total = 0;
+    let mut i = 1;
+    while i <= n {
+        total = total + i;
+        i = i + 1;
+    }
+    return total;
+}
+```
+
+程序输出 `sum = 45`。文件顶层只允许函数定义。函数可以先调用后定义，也可以递归或相互调用。
+
+入口是无参数的 `main`。省略返回类型等价于 `-> void`，此时正常退出码为 0。`fn main() -> int` 使用返回值的低 8 位作为退出码，例如 `return -1;` 对应 255。
+
+## 2. 源文件与词法
+
+- 文件名以 `.nax` 结尾。源码采用 UTF-8，可以有 BOM。标识符区分大小写，满足 `[A-Za-z_][A-Za-z0-9_]*`。
+- 空格、换行和制表符分隔词法单元，不会自动插入分号。声明、赋值、调用、跳转和返回语句以 `;` 结束。函数、分支和循环的花括号后不加分号。
+- `//` 注释到行末。`/* ... */` 可以嵌套。
+- 整数字面量为十进制数字序列，前导零不改变进制。负号是前缀运算符。`-9223372036854775808` 可以直接书写。
+- 字符串用双引号包围，不能跨行。支持中文等 UTF-8 文本。没有独立的字符字面量或字符串插值。
+- 关键字为 `fn`、`let`、`mut`、`if`、`else`、`while`、`break`、`continue`、`return`、`true`、`false`、`int`、`bool`、`str`、`void`。
+
+| 字符串转义 | 含义 |
+| --- | --- |
+| `\n` | 换行 LF |
+| `\r` | 回车 CR |
+| `\t` | 水平制表符 |
+| `\0` | 零字节 |
+| `\"` | 双引号 |
+| `\\` | 反斜杠 |
+
+## 3. 类型、绑定与作用域
+
+| 类型 | 值和表示 | 示例 |
+| --- | --- | --- |
+| `int` | 有符号 64 位整数 | `42`、`-7` |
+| `bool` | 仅有两个值 | `true`、`false` |
+| `str` | 不可变的字节序列，可以包含零字节 | `"你好"`、`"A\0B"` |
+| `[int]` | 固定长度、元素可写的整数数组 | `ints(10)` |
+| `void` | 仅用于函数返回类型，调用不产生值 | `fn log() -> void { }` |
+
+`let` 在声明时必须初始化。类型标注可省略，省略时由初始化表达式决定。类型一经确定就不能改变。整数、布尔和字符串之间没有隐式转换。
+
+```naxos
+fn main() {
+    let mut n: int = 3;
+    let saved = n;
+    n = n + 1;
+    if n > saved {
+        let n = "inner";
+        print(n);
+    }
+    print(n);
+    print(saved);
+}
+```
+
+上例依次输出 `inner`、`4`、`3`。`let mut` 允许给绑定重新赋值。普通 `let` 和函数形参不可重新赋值。初始化表达式在新名字生效之前求值。
+
+函数参数与函数体最外层共享作用域。每个分支体和循环体各有一层作用域。同一层不能重复声明，内层可以遮蔽外层名字。函数名与局部绑定分别查找，内置函数名不能用作自定义函数名。
+
+## 4. 函数与控制流
+
+形参逐一标注类型，实参按从左到右的顺序求值。参数个数和类型必须匹配。调用可单独成为语句，此时返回值被丢弃。`void` 调用不能参与赋值或表达式计算。
+
+```naxos
+fn classify(n: int) -> str {
+    if n < 0 {
+        return "negative";
+    } else if n == 0 {
+        return "zero";
+    } else {
+        return "positive";
+    }
+}
+
+fn main() {
+    let mut i = -3;
+    while true {
+        i = i + 1;
+        if i == -1 { continue; }
+        if i > 1 { break; }
+        print(classify(i));
+    }
+}
+```
+
+- `if` 和 `while` 只接受 `bool` 条件。条件外层的圆括号可选，语句块必须带花括号。
+- `break` 退出最近一层循环，`continue` 回到该循环的条件判断。
+- `void` 函数可以用 `return;` 提前退出，也可执行到末尾。其余函数必须在所有可达路径返回匹配的值。
+- 返回检查是保守的。编译器认为 `while` 可能执行零次，即便条件是 `true`。非 `void` 函数通常需要在循环后明确返回。
+- 无条件 `return`、`break`、`continue` 之后，或者两侧都已退出的 `if ... else` 之后，同一块中不能再写语句。
+
+## 5. 表达式
+
+优先级从高到低排列。二元运算符均左结合，前缀运算符右结合。圆括号可改变分组。
+
+| 优先级 | 写法 | 操作数和结果 |
+| --- | --- | --- |
+| 8 | `f(x)`、`a[i]` | 按名调用函数，或按整数下标读取 |
+| 7 | `-x`、`!x` | 整数取负，或布尔取反 |
+| 6 | `*`、`/`、`%` | 两个 `int` 产生 `int` |
+| 5 | `+`、`-` | 整数加减，另支持 `str + str` 拼接 |
+| 4 | `<`、`<=`、`>`、`>=` | 整数比较产生 `bool` |
+| 3 | `==`、`!=` | 两个同类型的 `int`、`bool` 或 `str`，产生 `bool` |
+| 2 | `&&` | 布尔短路与 |
+| 1 | `\|\|` | 布尔短路或 |
+
+**整数规则**　加、减、乘和取负按 64 位补码回绕。整数除法向零截断，余数与被除数同号或为零。例如 `-7 / 3` 为 `-2`，`-7 % 3` 为 `-1`。最小整数除以 `-1` 回绕为最小整数，取余得到 0。除数或模数为 0 会触发运行时错误。
+
+**求值顺序**　先左后右。`false && rhs` 和 `true || rhs` 不会求值 `rhs`，但仍会检查其类型。可借此避免访问空字符串，例如 `len(s) > 0 && s[0] == 65`。
+
+**赋值**　`x = value;` 和 `a[i] = value;` 是语句。给数组元素赋值时依次求值数组、下标、右侧表达式，然后执行边界检查和写入。当前没有 `+=`、`++` 或链式赋值。
+
+## 6. 字符串和数组
+
+字符串字面量编码为 UTF-8。`len`、下标和切片都使用**字节**计数。`s[i]` 返回 0 到 255 之间的整数。字符串相等表示长度和每个字节均相同。切片可以截断 UTF-8 字符，输出该切片时仍会按原始字节写出。
+
+```naxos
+fn main() {
+    let s = "A你B";
+    print(len(s));          // 5
+    print(s[0]);            // 65
+    print(slice(s, 1, 4));  // 你
+    print("A\0B" == "A");   // false
+}
+```
+
+数组由 `ints(n)` 创建，元素初始为 0。下标从 0 开始，合法范围为 `0 <= i` 且 `i < len(a)`。数组赋值、传参和返回共享底层存储。`let` 限制的是绑定，元素仍可写。数组不支持相等比较、直接打印或动态扩容。
+
+```naxos
+fn update(a: [int]) {
+    a[1] = 42;
+}
+
+fn main() {
+    let a = ints(3);
+    let alias = a;
+    update(alias);
+    print(a[0]);  // 0
+    print(a[1]);  // 42
+}
+```
+
+## 7. 内置函数
+
+| 调用 | 返回 | 语义 |
+| --- | --- | --- |
+| `print(x)` | `void` | 写出一个 `int`、`bool` 或 `str`，追加一个 LF |
+| `write(x)` | `void` | 接受相同类型，原样输出，不追加换行 |
+| `read()` | `str` | 读取标准输入剩余字节直到 EOF，保留换行，已到 EOF 时返回空串 |
+| `len(x)` | `int` | 字符串的字节数或数组的元素数 |
+| `slice(s, begin, end)` | `str` | 字节区间 `[begin, end)`，要求 `0 <= begin <= end <= len(s)` |
+| `text(n)` | `str` | 将整数转为带符号的十进制文本，非负数不带加号 |
+| `ints(n)` | `[int]` | 创建含 `n` 个零的数组，长度不能为负 |
+
+`print` 和 `write` 对布尔值输出小写 `true` 或 `false`。`read()` 会等到输入结束，适合配合管道或输入重定向使用。以下程序统计输入中的 ASCII 数字个数。
+
+```naxos
+fn main() {
+    let input = read();
+    let mut count = 0;
+    let mut i = 0;
+    while i < len(input) {
+        let c = input[i];
+        if c >= 48 && c <= 57 {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    print(count);
+}
+```
+
+## 8. 语法速查
+
+使用 EBNF，`[ ... ]` 表示可选，`{ ... }` 表示零次或多次，双引号内为源程序中的字面符号。`ident`、`number`、`string` 的词法规则见第 2 节。
+
+```ebnf
+program   = function, { function } ;
+function  = "fn", ident, "(", [ param, { ",", param } ], ")",
+            [ "->", (type | "void") ], block ;
+param     = ident, ":", type ;
+type      = "int" | "bool" | "str" | "[", "int", "]" ;
+block     = "{", { stmt }, "}" ;
+stmt      = "let", [ "mut" ], ident, [ ":", type ], "=", expr, ";"
+          | expr, [ "=", expr ], ";"
+          | ifStmt | "while", expr, block
+          | "break", ";" | "continue", ";"
+          | "return", [ expr ], ";" ;
+ifStmt    = "if", expr, block, [ "else", (block | ifStmt) ] ;
+expr      = andExpr, { "||", andExpr } ;
+andExpr   = equality, { "&&", equality } ;
+equality  = relation, { ("==" | "!="), relation } ;
+relation  = sum, { ("<" | "<=" | ">" | ">="), sum } ;
+sum       = product, { ("+" | "-"), product } ;
+product   = unary, { ("*" | "/" | "%"), unary } ;
+unary     = ("-" | "!"), unary | primary, { "[", expr, "]" } ;
+primary   = number | string | "true" | "false" | "(", expr, ")"
+          | ident, [ "(", [ expr, { ",", expr } ], ")" ] ;
+```
+
+语句中的 `expr;` 只接受函数调用。赋值左侧必须是可重新赋值的名字或可写数组的元素。参数和实参列表不支持尾逗号。
+
+## 9. 错误和资源边界
+
+编译错误会给出文件、行、列和出错行。行列均从 1 开始，列按源码字符计数。运行时错误写到标准错误流，退出码为 70。运行时只报告首个错误，并停止后续执行。
+
+默认的实现上限为 256 层函数调用、每次 `read()` 8 MiB 输入，以及每次运行累计 64 MiB 的动态分配预算。具体计费与已知限制见 [功能需求与实现记录](requirements.md#运行边界)。

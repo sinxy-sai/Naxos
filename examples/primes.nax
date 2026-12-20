@@ -1,0 +1,21 @@
+// Sieve of Eratosthenes. Array arguments share the underlying storage.
+fn mark(flags: [int], p: int) {
+    let mut i = p * p;
+    while i < len(flags) {
+        flags[i] = 1;
+        i = i + p;
+    }
+}
+
+fn main() {
+    let limit = 50;
+    let composite = ints(limit + 1);
+    let mut p = 1;
+    while true {
+        p = p + 1;
+        if p > limit { break; }
+        if composite[p] != 0 { continue; }
+        mark(composite, p);
+        print(p);
+    }
+}

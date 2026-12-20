@@ -1,0 +1,93 @@
+"""Host LLVM optimization, ORC JIT, object emission and native linking."""
+
+import ctypes
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from llvmlite import binding as llvm
+
+from .bytecode import Program
+from .llvm_backend import Module, WINDOWS
+
+
+def linker() -> str:
+    if override := os.environ.get("CC"):
+        return override
+    for name in ("gcc", "clang", "cc"):
+        if path := shutil.which(name):
+            return path
+    raise RuntimeError("AOT linking requires gcc, clang or cc on PATH (or set CC)")
+
+
+class NativeCode:
+    def __init__(self, program: Program, opt: int = 2):
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            raise RuntimeError("the native runtime requires a 64-bit host")
+        llvm.initialize_native_target()
+        llvm.initialize_native_asmprinter()
+        triple = llvm.get_process_triple()
+        target = llvm.Target.from_triple(triple)
+        self.machine = target.create_target_machine(opt=opt, reloc="pic", codemodel="small")
+        self.module = Module(program, triple, str(self.machine.target_data)).linked()
+        with (
+            llvm.create_pipeline_tuning_options(speed_level=opt) as tuning,
+            llvm.create_pass_builder(self.machine, tuning) as builder,
+            builder.getModulePassManager() as passes,
+        ):
+            passes.run(self.module, builder)
+        self.module.verify()
+
+    def jit(self) -> int:
+        llvm.check_jit_execution()
+        # Let ORC choose its JIT memory model. The small code model used for
+        # AOT cannot always reach the Windows CRT from the JIT's address.
+        with llvm.create_lljit_compiler() as jit:
+            library = llvm.JITLibraryBuilder().add_ir(self.module).export_symbol("main")
+            if WINDOWS:
+                # Resolve the C runtime explicitly on Windows. ORC may also
+                # emit a stack probe for large functions at -O0.
+                crt = ctypes.CDLL("ucrtbase")
+                for name in (
+                    "_setmode", "_read", "_write", "memcpy", "memcmp", "memmove",
+                    "memset", "malloc", "calloc", "free",
+                ):
+                    address = ctypes.cast(getattr(crt, name), ctypes.c_void_p).value
+                    library.import_symbol(name, address)
+                ntdll = ctypes.CDLL("ntdll")
+                if hasattr(ntdll, "__chkstk"):
+                    address = ctypes.cast(getattr(ntdll, "__chkstk"), ctypes.c_void_p).value
+                    library.import_symbol("__chkstk", address)
+            else:
+                library.add_current_process()
+            # Keep the tracker alive throughout the native call.
+            with library.link(jit, "naxos") as tracker:
+                entry = ctypes.CFUNCTYPE(ctypes.c_int)(tracker["main"])
+                return entry()
+
+    def emit(self, kind: str) -> bytes:
+        if kind == "llvm":
+            return str(self.module).encode()
+        if kind == "asm":
+            return self.machine.emit_assembly(self.module).encode()
+        if kind == "obj":
+            return self.machine.emit_object(self.module)
+        raise ValueError(kind)
+
+    def build(self, output: Path):
+        driver = linker()
+        output = output.absolute()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # Link to a sibling temporary file. Leave the previous build intact
+        # if the linker fails, and never use the source as an intermediate.
+        with TemporaryDirectory(dir=output.parent) as folder:
+            obj = Path(folder) / "naxos.o"
+            exe = Path(folder) / ("program.exe" if WINDOWS else "program")
+            obj.write_bytes(self.emit("obj"))
+            result = subprocess.run([driver, str(obj), "-o", str(exe)], capture_output=True)
+            if result.returncode:
+                message = result.stderr.decode(errors="replace").strip()
+                raise RuntimeError(f"link failed with {driver}\n{message}")
+            exe.replace(output)

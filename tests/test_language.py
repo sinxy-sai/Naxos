@@ -1,0 +1,169 @@
+"""Frontend and VM tests run with the Python standard library alone."""
+
+import io
+from pathlib import Path
+import re
+import unittest
+
+from naxos.bytecode import HEAP_LIMIT, INPUT_LIMIT
+from naxos.compiler import compile_source
+from naxos.lexer import Diagnostic, lex, string_value
+from naxos.vm import execute
+
+
+def interpret(source, data=b""):
+    program = compile_source(source, "case.nax")
+    out, err = io.BytesIO(), io.BytesIO()
+    status = execute(program, io.BytesIO(data), out, err)
+    return status, out.getvalue(), err.getvalue()
+
+
+class FrontendTests(unittest.TestCase):
+    def test_tokens_and_positions(self):
+        tokens = lex('/* a\n/* b */ c */ fn foo(x: int) -> bool { // a\n return x != 0; }')
+        self.assertEqual((tokens[0].line, tokens[0].column), (2, 14))
+        self.assertEqual([t.kind for t in tokens], [
+            "fn", "name", "(", "name", ":", "int", ")", "->", "bool", "{",
+            "return", "name", "!=", "number", ";", "}", "eof",
+        ])
+        self.assertEqual((tokens[10].line, tokens[10].column), (3, 2))
+
+    def test_escapes(self):
+        token = lex(r'"中\n\r\t\0\"\\"')[0]
+        self.assertEqual(string_value(token), '中\n\r\t\0"\\'.encode())
+
+    def test_diagnostics(self):
+        cases = [
+            ("", "missing entry"),
+            ("fn f() {}", "missing entry"),
+            ("fn main(a: int) {}", "main must"),
+            ("fn main() -> bool { return true; }", "main must"),
+            ("fn main() {} fn main() {}", "already defined"),
+            ("fn main() {} fn read() {}", "already defined"),
+            ("fn main() {} fn f(x: int, x: int) {}", "duplicate binding"),
+            ("fn main() {} fn f() -> int { if true { return 1; } }", "not all paths"),
+            ("fn main() { print(1) }", "expected ';'"),
+            ("fn main() { let x: float = 1; }", "expected a type"),
+            ("fn main() { 1 = 2; }", "invalid assignment"),
+            ("fn main() { 1 + 2; }", "function call or assignment"),
+            ("fn main() { let x = 1; x = 2; }", "immutable"),
+            ("fn main() { let x = true; let x = 2; }", "duplicate binding"),
+            ("fn main() { if true { let x = 1; } print(x); }", "unknown variable"),
+            ("fn main() { let y = x; }", "unknown variable"),
+            ("fn main() { let mut a = 1; a = false; }", "expected int"),
+            ("fn main() { let x: str = 0; }", "expected str"),
+            ("fn main() { if 1 {} }", "expected bool"),
+            ("fn main() { break; }", "outside loop"),
+            ("fn main() { continue; }", "outside loop"),
+            ("fn main() { return; print(1); }", "unreachable"),
+            ("fn main() { return 1; }", "void function"),
+            ("fn main() -> int { return; }", "return value"),
+            ('fn main() -> int { return "0"; }', "expected int"),
+            ("fn main() { let x = print(1); }", "no value"),
+            ("fn main() { foo(); }", "unknown function"),
+            ("fn main() { print(); }", "expects 1"),
+            ("fn main() { print(true + 1); }", "expected int"),
+            ("fn main() { print(1 == true); }", "expected int"),
+            ('fn main() { "hello"[1] = 65; }', "found str"),
+            ('fn main() { print(1[0]); }', "expected"),
+            ("fn main() { print(ints(1) == ints(1)); }", "expected"),
+            ("fn main() { print(9223372036854775808); }", "out of range"),
+            ("fn main() { print(-99999999999999999999); }", "out of range"),
+            ("fn main() { @ }", "unexpected character"),
+            ('fn main() { print("a); }', "unterminated string"),
+            (r'fn main() { print("\q"); }', "unknown escape"),
+            ("/* nested /* comment */", "unterminated block"),
+        ]
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaisesRegex(Diagnostic, error):
+                compile_source(source)
+
+    def test_source_diagnostic(self):
+        src = "fn main() {\n    print(x);\n}"
+        with self.assertRaises(Diagnostic) as raised:
+            compile_source(src)
+        self.assertEqual(raised.exception.render("demo.nax", src),
+                         "demo.nax:2:11: error: unknown variable 'x'\n    print(x);\n          ^")
+
+    def test_bytecode_has_resolved_jumps(self):
+        program = compile_source("fn main() { while true { if false { break; } continue; } }")
+        code = program.functions["main"].code
+        for inst in code:
+            if inst.op in ("jump", "br_true", "br_false"):
+                self.assertIn(inst.data, range(len(code)))
+        self.assertIn("jump @0", program.listing())
+
+
+class VMTests(unittest.TestCase):
+    def test_documented_programs(self):
+        root = Path(__file__).resolve().parents[1]
+        expected = {
+            "README.md": ["你好，Naxos!\n42\n"],
+            "docs/syntax.md": [
+                "sum = 45\n", "inner\n4\n3\n", "negative\nzero\npositive\n",
+                "5\n65\n你\nfalse\n", "0\n42\n", "3\n",
+            ],
+        }
+        for path, outputs in expected.items():
+            doc = (root / path).read_text(encoding="utf-8")
+            programs = re.findall(r"```naxos\n(.*?)```", doc, re.S)
+            self.assertEqual(len(programs), len(outputs))
+            for src, output in zip(programs, outputs):
+                with self.subTest(path=path, output=output):
+                    self.assertEqual(interpret(src, b"1a2b3"), (0, output.encode(), b""))
+
+    def test_precedence(self):
+        program = """
+        fn main() {
+            print(2 + 3 * 4);
+            print((2 + 3) * 4);
+            print(12 / 3 / 2);
+            print(1 + 3 <= 4 == true);
+            print(!true && true || false);
+            print(true || false && false);
+        }
+        """
+        self.assertEqual(interpret(program), (0, b"14\n20\n2\ntrue\nfalse\ntrue\n", b""))
+
+    def test_immutable_copy_and_shadowing(self):
+        program = """
+        fn main() {
+            let mut x = 2;
+            let y = x;
+            x = 3;
+            if x == 3 { let x = x + 39; print(x); }
+            print(x);
+            print(y);
+        }
+        """
+        self.assertEqual(interpret(program), (0, b"42\n3\n2\n", b""))
+
+    def test_vm_call_stack(self):
+        source = """
+        fn count(n: int) -> int {
+            if n == 0 { return 0; }
+            return count(n - 1) + 1;
+        }
+        fn main() { print(count(254)); }
+        """
+        self.assertEqual(interpret(source), (0, b"254\n", b""))
+        self.assertIn(b"call depth limit", interpret(source.replace("254", "255"))[2])
+
+    def test_resource_limits(self):
+        source = f"fn main() {{ ints({HEAP_LIMIT // 8}); }}"
+        self.assertIn(b"heap limit exceeded", interpret(source)[2])
+        self.assertIn(b"input limit exceeded", interpret("fn main() { read(); }", b"x" * (INPUT_LIMIT + 1))[2])
+
+    def test_loop_register_reuse(self):
+        src = """
+        fn main() -> int {
+            let mut i = 0;
+            while i < 10000 { i = i + 1; }
+            return i;
+        }
+        """
+        self.assertEqual(interpret(src), (16, b"", b""))
+
+
+if __name__ == "__main__":
+    unittest.main()

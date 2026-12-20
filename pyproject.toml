@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "naxos-lang"
+version = "0.1.0"
+description = "A statically typed language with a register VM and LLVM JIT and AOT compilers"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["naxos", "compiler", "llvm", "virtual-machine", "programming-language"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Interpreters",
+]
+dependencies = ["llvmlite>=0.47,<0.48"]
+
+[project.urls]
+Repository = "https://github.com/sinxy-sai/Naxos"
+Documentation = "https://github.com/sinxy-sai/Naxos/blob/main/docs/syntax.md"
+Issues = "https://github.com/sinxy-sai/Naxos/issues"
+Releases = "https://github.com/sinxy-sai/Naxos/releases"
+
+[project.scripts]
+naxos = "naxos.cli:main"
+
+[tool.setuptools]
+packages = ["naxos"]
+
+[tool.setuptools.package-data]
+naxos = ["*.ll"]

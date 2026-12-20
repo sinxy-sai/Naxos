@@ -1,0 +1,7 @@
+include README.en.md CHANGELOG.md CONTRIBUTING.md naxos.cmd requirements.txt
+recursive-include assets/brand *.svg
+recursive-include bootstrap *.nax
+recursive-include examples *.nax
+recursive-include docs *.md *.svg
+recursive-include tests *.py
+include scripts/build_release.py scripts/check_release.py

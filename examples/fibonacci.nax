@@ -1,0 +1,16 @@
+// Recursion and forward calls.
+fn main() -> int {
+    let mut i = 0;
+    while i <= 10 {
+        print("fib(" + text(i) + ") = " + text(fib(i)));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
