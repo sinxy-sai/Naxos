@@ -14,7 +14,7 @@ class Node:
 
 @dataclass
 class Literal(Node):
-    value: int | bool | bytes
+    value: int | float | bool | bytes
 
 
 @dataclass
@@ -36,6 +36,7 @@ class Binary(Node):
 @dataclass
 class Call(Node):
     args: list[Expr]
+    element: str | None = None
 
 
 @dataclass
@@ -44,7 +45,12 @@ class Index(Node):
     index: Expr
 
 
-Expr = Literal | Name | Unary | Binary | Call | Index
+@dataclass
+class Member(Node):
+    base: Expr
+
+
+Expr = Literal | Name | Unary | Binary | Call | Index | Member
 
 
 @dataclass
@@ -56,7 +62,7 @@ class Let(Node):
 
 @dataclass
 class Assign(Node):
-    target: Name | Index
+    target: Name | Index | Member
     value: Expr
 
 
@@ -96,6 +102,17 @@ class Function(Node):
     params: list[tuple[Token, str]]
     result: str
     body: list[Stmt]
+    generic: Token | None = None
+
+
+@dataclass
+class Record(Node):
+    fields: list[tuple[Token, str]]
+
+
+@dataclass
+class Enum(Node):
+    variants: list[Token]
 
 
 @dataclass

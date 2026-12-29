@@ -16,6 +16,8 @@ def display(value) -> bytes:
         return b"true" if value else b"false"
     if isinstance(value, int):
         return str(value).encode("ascii")
+    if isinstance(value, float):
+        return format(value, ".15g").encode()
     return bytes(value)
 
 
@@ -31,6 +33,10 @@ class Frame:
         return cls(fn, args + [None] * (len(fn.types) - len(args)), destination)
 
 
+class Vector(list):
+    capacity = 0
+
+
 class Fault(Exception):
     """A Naxos runtime error, reported at the currently executing instruction."""
 
@@ -38,6 +44,11 @@ class Fault(Exception):
 def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO) -> int:
     stack = [Frame.enter(program.functions["main"], [], None)]
     used = 0
+
+    def grow(obj, stride):
+        n = len(obj)
+        if n == 0 or (n >= 4 and n & (n - 1) == 0):
+            reserve(max(4, 2 * n) * stride)
 
     def reserve(size: int):
         # Match the 8-byte allocation header used in the native runtime.
@@ -62,18 +73,21 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                 case "copy":
                     result = a
                 case "neg":
-                    result = signed(-a)
+                    result = -a if isinstance(a, float) else signed(-a)
                 case "not":
                     result = not a
                 case "+":
-                    result = signed(a + b)
+                    result = a + b if isinstance(a, float) else signed(a + b)
                 case "-":
-                    result = signed(a - b)
+                    result = a - b if isinstance(a, float) else signed(a - b)
                 case "*":
-                    result = signed(a * b)
+                    result = a * b if isinstance(a, float) else signed(a * b)
                 case "/" | "%":
                     if b == 0:
                         raise Fault("division by zero")
+                    if isinstance(a, float):
+                        regs[inst.dst] = a / b
+                        continue
                     quotient = abs(a) // abs(b)
                     if (a < 0) != (b < 0):
                         quotient = -quotient
@@ -117,6 +131,38 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                         raise Fault("negative array length")
                     reserve(a * 8)
                     result = array("q", [0]) * a
+                case "record":
+                    reserve(len(args) * 24)
+                    result = [regs[i] for i in args]
+                case "getfield":
+                    result = a[data]
+                case "setfield":
+                    a[data] = b
+                    continue
+                case "container":
+                    reserve(24)
+                    result = {} if frame.fn.types[inst.dst].startswith("map[") else Vector()
+                case "push":
+                    if len(a) == a.capacity:
+                        grow(a, 24)
+                        a.capacity = max(4, a.capacity * 2)
+                    a.append(b)
+                    continue
+                case "pop":
+                    if not a:
+                        raise Fault("pop from empty vector")
+                    result = a.pop()
+                case "has":
+                    result = b in a
+                case "load" | "store" if isinstance(a, dict):
+                    if op == "store":
+                        if b not in a:
+                            grow(a, 48)
+                        a[b] = regs[args[2]]
+                        continue
+                    if b not in a:
+                        raise Fault("missing map key")
+                    result = a[b]
                 case "load" | "store":
                     if b < 0 or b >= len(a):
                         raise Fault("index out of bounds")

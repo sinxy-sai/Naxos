@@ -237,3 +237,22 @@ python -m naxos pkg list
 此时 `naxos.json` 保存 `{"dependencies":{"math":"../math"}}`，可以写 `import "@math/primes.nax";`。从导入文件所在目录逐级向上查找最近的清单。包目录相对清单解析，包内路径必须落在包目录中。用 `python -m naxos pkg remove math` 移除登记，保留目录。没有联网下载、安装脚本或版本解析。
 
 `check` 遇到语法错误从下一个顶层声明恢复，每个函数可报告一个语义错误。词法错误会停止解析当前文件。`emit -g` 提供带源码位置的字节码清单或 LLVM 行表，`build -g` 将行表编入程序。可用 `build --incremental` 在输出旁生成 `.nax-build` 指纹。源码、导入图、编译器、选项和产物一致时跳过 LLVM 与链接。它仍会做前端检查，发生变化时整程序重建。更新系统链接器或库后请省略该选项重建。
+
+## 11. 开发版类型扩展
+
+完整示例见 [types.nax](../examples/types.nax)。以下声明可与函数、导入并列。
+
+- `float` 是双精度浮点数。十进制字面量的小数点两边都要有数字。支持取负、四则运算、比较和输出（15 位有效数字）。除数为零时报错，不支持取余或隐式整数转换。
+- `enum Shape { Circle, Square }` 定义具名枚举。用 `Shape.Circle` 取值，同一枚举可比较相等或不等。成员不携带数据。
+- `struct Item { kind: Shape, size: float }` 定义引用类型。按字段顺序调用 `Item(Shape.Circle, 1.5)`，用 `item.size` 读取或修改字段。与数组类似，赋值和传参共享对象。
+- `fn id<T>(x: T) -> T { return x; }` 定义带一个类型参数的泛型函数。调用 `id(42)` 时从实参推断 `T`。形参也可写成 `vec[T]` 或 `map[T]`。按具体类型分别检查函数体并生成代码，未实例化的函数体不做语义检查。类型实参最多嵌套 32 层。
+- `vec[T]()` 创建空的动态数组。用 `push(v, x)` 追加、`pop(v)` 删除并返回末尾元素、`v[i]` 读写。空数组弹出和下标越界会报错。
+- `map[T]()` 创建字符串键、值类型为 `T` 的映射。用 `m[key] = x;` 插入或替换，`has(m, key)` 判断键是否存在。读取不存在的键会报错。按字节比较，当前线性查找。两种容器都支持嵌套、共享和 `len`。
+
+```ebnf
+declaration = "struct", ident, "{", [ param, { ",", param } ], "}"
+            | "enum", ident, "{", ident, { ",", ident }, "}" ;
+container   = ("vec" | "map"), "[", type, "]" ;
+```
+
+第 8 节的顶层项目也可写 `declaration`，函数名之后可加 `"<", ident, ">"`。类型增加 `float`、具名类型及 `container`。基本表达式增加小数与 `container, "(", ")"`，成员访问 `".", ident` 与下标同优先级。新增保留字为 `float`、`struct`、`enum`、`vec`、`map`。

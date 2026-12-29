@@ -16,6 +16,7 @@ class Project:
         self.recover = recover
         self.active: set[Path] = set()
         self.loaded: set[Path] = set()
+        self.types: list[ast.Record | ast.Enum] = []
         self.functions: list[ast.Function] = []
 
     def report(self, exc: Diagnostic):
@@ -46,6 +47,8 @@ class Project:
                         self.load(child.read_text("utf-8-sig"), str(child), imports=True)
                 except (OSError, ValueError, RuntimeError) as exc:
                     self.report(Diagnostic(item.token, f"cannot import '{item.path}': {exc}"))
+            elif isinstance(item, (ast.Record, ast.Enum)):
+                self.types.append(item)
             elif item.token.text == "main" and path != self.path:
                 self.report(Diagnostic(item.token, "main must be defined in the entry file"))
             else:

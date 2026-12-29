@@ -51,7 +51,7 @@ class NativeCode:
                 # emit a stack probe for large functions at -O0.
                 crt = ctypes.CDLL("ucrtbase")
                 for name in (
-                    "_setmode", "_read", "_write", "memcpy", "memcmp", "memmove",
+                    "_snprintf", "_setmode", "_read", "_write", "memcpy", "memcmp", "memmove",
                     "memset", "malloc", "calloc", "free",
                 ):
                     address = ctypes.cast(getattr(crt, name), ctypes.c_void_p).value

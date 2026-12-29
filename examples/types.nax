@@ -1,0 +1,17 @@
+enum Shape { Circle, Square }
+struct Item { kind: Shape, size: float }
+
+fn last<T>(items: vec[T]) -> T {
+    return items[len(items) - 1];
+}
+
+fn main() {
+    let items = vec[Item]();
+    push(items, Item(Shape.Circle, 1.5));
+    let by_name = map[Item]();
+    by_name["first"] = last(items);
+    if has(by_name, "first") && by_name["first"].kind == Shape.Circle {
+        by_name["first"].size = 2.0 * items[0].size;
+        print(pop(items).size);
+    }
+}

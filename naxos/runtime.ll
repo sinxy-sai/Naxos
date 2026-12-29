@@ -149,3 +149,71 @@ error:
 fail:
   ret {ptr, i64} zeroinitializer
 }
+
+; Vectors and maps share a stable {buffer, length, capacity} header.
+; Each slot holds a 16-byte payload and a reference flag. A map entry
+; occupies two slots (key then value). Keys are compared by byte content.
+declare i32 @memcmp(ptr, ptr, i64)
+
+define i64 @nx_find(ptr %obj, ptr %key, i64 %len) {
+entry:
+  %buf = load ptr, ptr %obj
+  %np = getelementptr i64, ptr %obj, i64 1
+  %n = load i64, ptr %np
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %advance ]
+  %end = icmp eq i64 %i, %n
+  br i1 %end, label %done, label %check
+check:
+  %offset = mul i64 %i, 48
+  %slot = getelementptr i8, ptr %buf, i64 %offset
+  %lp = getelementptr i64, ptr %slot, i64 1
+  %l = load i64, ptr %lp
+  %same = icmp eq i64 %len, %l
+  br i1 %same, label %compare, label %advance
+compare:
+  %s = load ptr, ptr %slot
+  %cmp = call i32 @memcmp(ptr %s, ptr %key, i64 %len)
+  %eq = icmp eq i32 %cmp, 0
+  br i1 %eq, label %done, label %advance
+advance:
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  ret i64 %i
+}
+
+; Return the address of a new entry or null on allocation failure.
+define ptr @nx_append(ptr %obj, i64 %stride, i64 %limit) {
+entry:
+  %buf = load ptr, ptr %obj
+  %np = getelementptr i64, ptr %obj, i64 1
+  %cp = getelementptr i64, ptr %obj, i64 2
+  %n = load i64, ptr %np
+  %cap = load i64, ptr %cp
+  %full = icmp eq i64 %n, %cap
+  %used = mul i64 %n, %stride
+  br i1 %full, label %grow, label %append
+grow:
+  %empty = icmp eq i64 %cap, 0
+  %double = mul i64 %cap, 2
+  %newcap = select i1 %empty, i64 4, i64 %double
+  %bytes = mul i64 %newcap, %stride
+  %new = call ptr @nx_alloc(i64 %bytes, i64 %limit)
+  %oom = icmp eq ptr %new, null
+  br i1 %oom, label %fail, label %copy
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %new, ptr %buf, i64 %used, i1 false)
+  store ptr %new, ptr %obj
+  store i64 %newcap, ptr %cp
+  br label %append
+append:
+  %base = phi ptr [ %buf, %entry ], [ %new, %copy ]
+  %next = add i64 %n, 1
+  store i64 %next, ptr %np
+  %addr = getelementptr i8, ptr %base, i64 %used
+  ret ptr %addr
+fail:
+  ret ptr null
+}

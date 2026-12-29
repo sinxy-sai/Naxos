@@ -18,13 +18,15 @@ class Instruction:
     dst: int | None = None
     args: tuple[int, ...] = ()
     # Literal value, function name or absolute jump address.
-    data: int | bytes | str | None = None
+    data: int | float | bytes | str | None = None
 
     def __str__(self) -> str:
         result = "" if self.dst is None else f"r{self.dst} = "
         operands = [f"r{i}" for i in self.args]
         if self.op == "call":
             operands.insert(0, self.data)
+        elif self.op in ("getfield", "setfield"):
+            operands.append(str(self.data))
         elif self.op in BRANCHES:
             operands.append(f"@{self.data}")
         elif self.op == "const":
@@ -46,6 +48,7 @@ class Function:
 class Program:
     path: str
     functions: dict[str, Function]
+    enums: set[str]
 
     def listing(self, debug=False) -> str:
         lines = []
