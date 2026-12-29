@@ -245,7 +245,7 @@ python -m naxos pkg list
 - `float` 是双精度浮点数。十进制字面量的小数点两边都要有数字。支持取负、四则运算、比较和输出（15 位有效数字）。除数为零时报错，不支持取余或隐式整数转换。
 - `enum Shape { Circle, Square }` 定义具名枚举。用 `Shape.Circle` 取值，同一枚举可比较相等或不等。成员不携带数据。
 - `struct Item { kind: Shape, size: float }` 定义引用类型。按字段顺序调用 `Item(Shape.Circle, 1.5)`，用 `item.size` 读取或修改字段。与数组类似，赋值和传参共享对象。
-- `fn id<T>(x: T) -> T { return x; }` 定义带一个类型参数的泛型函数。调用 `id(42)` 时从实参推断 `T`。形参也可写成 `vec[T]` 或 `map[T]`。按具体类型分别检查函数体并生成代码，未实例化的函数体不做语义检查。类型实参最多嵌套 32 层。
+- `fn id<T>(x: T) -> T { return x; }` 定义泛型函数。调用 `id(42)` 时从实参推断 `T`。多个类型参数用逗号分隔，如 [generics.nax](../examples/generics.nax) 中的 `replace<T, U>`。每个类型参数必须能从实参推断，重复出现的参数须取相同类型。形参也可写成 `vec[T]` 或 `map[T]`。按具体类型分别检查函数体并生成代码，未实例化的函数体不做语义检查。类型实参最多嵌套 32 层。
 - `vec[T]()` 创建空的动态数组。用 `push(v, x)` 追加、`pop(v)` 删除并返回末尾元素、`v[i]` 读写。空数组弹出和下标越界会报错。
 - `map[T]()` 创建字符串键、值类型为 `T` 的映射。用 `m[key] = x;` 插入或替换，`has(m, key)` 判断键是否存在。读取不存在的键会报错。按字节比较，当前线性查找。两种容器都支持嵌套、共享和 `len`。
 
@@ -255,7 +255,7 @@ declaration = "struct", ident, "{", [ param, { ",", param } ], "}"
 container   = ("vec" | "map"), "[", type, "]" ;
 ```
 
-第 8 节的顶层项目也可写 `declaration`，函数名之后可加 `"<", ident, ">"`。类型增加 `float`、具名类型及 `container`。基本表达式增加小数与 `container, "(", ")"`，成员访问 `".", ident` 与下标同优先级。新增保留字为 `float`、`struct`、`enum`、`vec`、`map`。
+第 8 节的顶层项目也可写 `declaration`，函数名之后可加 `"<", ident, { ",", ident }, ">"`。类型增加 `float`、具名类型及 `container`。基本表达式增加小数与 `container, "(", ")"`，成员访问 `".", ident` 与下标同优先级。新增保留字为 `float`、`struct`、`enum`、`vec`、`map`。
 
 ## 12. 程序参数、文件与原生接口
 

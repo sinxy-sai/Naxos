@@ -88,6 +88,9 @@ class BootstrapTests(unittest.TestCase):
     def test_reject_invalid_sources(self):
         path = self.tmp / "case.nax"
         for source in [
+            "fn f<T,T>(x:T) {} fn main() {}",
+            "fn f<T,U>(x:T) {} fn main() { f(1); }",
+            "fn f<T,U>(x:T,y:U,z:U) {} fn main() { f(1,true,2); }",
             "struct S { x: Missing } fn main() {}",
             "fn main() { if 1 {} }",
             "fn main() { let x = 0; x = 1; }",

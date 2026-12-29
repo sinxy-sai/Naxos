@@ -235,12 +235,16 @@ fn declaration(p: Cursor) -> Node {
     need(p, "fn");
     let name = need(p, "name");
     let f = node(name, "fn", name.raw);
-    let mut generic = "";
+    let generics = node(name, "generics", "");
     if accept(p, "<") {
-        generic = need(p, "name").raw;
+        while true {
+            let param = need(p, "name");
+            child(generics, node(param, "type", param.raw));
+            if !accept(p, ",") { break; }
+        }
         need(p, ">");
     }
-    child(f, node(name, "generic", generic));
+    child(f, generics);
     need(p, "(");
     child(f, params(p, ")"));
     let mut result = "void";

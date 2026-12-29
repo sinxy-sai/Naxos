@@ -102,7 +102,7 @@ class Function(Node):
     params: list[tuple[Token, str]]
     result: str
     body: list[Stmt]
-    generic: Token | None = None
+    generics: tuple[Token, ...] = ()
     external: bool = False
 
 

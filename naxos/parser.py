@@ -74,9 +74,11 @@ class Parser:
         external = self.accept("extern")
         self.expect("fn")
         name = self.expect("name")
-        generic = None
+        generics = []
         if self.accept("<"):
-            generic = self.expect("name")
+            generics.append(self.expect("name"))
+            while self.accept(","):
+                generics.append(self.expect("name"))
             self.expect(">")
         self.expect("(")
         params = self.parameters(")")
@@ -85,8 +87,8 @@ class Parser:
             result = self.value_type()
         if external:
             self.expect(";")
-            return ast.Function(name, params, result, [], generic, True)
-        return ast.Function(name, params, result, self.block(), generic)
+            return ast.Function(name, params, result, [], tuple(generics), True)
+        return ast.Function(name, params, result, self.block(), tuple(generics))
 
     def parameters(self, end: str) -> list[tuple[Token, str]]:
         params = []
