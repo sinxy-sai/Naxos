@@ -120,6 +120,62 @@ class BackendTests(unittest.TestCase):
         want = b'0\n-123\n3\n0\n' + data + b'\n9\ntrue\n228\ntrue\nfalse\ntrue\nn=-123!\na"b\\c\r\t\n0\n'
         self.compare(source, want, data=data)
 
+    def test_gc(self):
+        source = """
+        struct Node { children: vec[Node], name: str }
+        fn make() -> Node {
+            let n = Node(vec[Node](), slice("abcdef"+text(42), 1, 8));
+            push(n.children, n);
+            return n;
+        }
+        fn collect_in_child() {
+            let mut i = 0;
+            while i < 30 {
+                let t = ints(500000);
+                i = i + 1;
+            }
+            collect();
+        }
+        fn main() {
+            let m = map[Node]();
+            m[text(123)] = make();
+            collect_in_child();
+            print(m["123"].children[0].name);
+            let v = vec[str]();
+            push(v, text(42));
+            print(pop(v));
+            collect();
+        }
+        """
+        self.compare(source, b"bcdef42\n42\n")
+
+    def test_files_and_arguments(self):
+        self.src.write_text(r'''
+        fn main() {
+            print(argc());
+            write_file(arg(0), "hello\0");
+            append_file(arg(0), arg(1));
+            print(read_file(arg(0)));
+        }
+        ''')
+        for mode in MODES:
+            file = self.tmp / f"file {mode}"
+            result = invoke("run", self.src, "--mode", mode, "--", file, "--option")
+            self.assertEqual(result, (0, b"2\nhello\0--option\n", b""))
+            self.assertEqual(file.read_bytes(), b"hello\0--option")
+
+    @unittest.skipIf(os.name == "nt", "Unix shared library fixture")
+    def test_external_library(self):
+        lib = self.tmp / "test.so"
+        subprocess.run([os.getenv("CC", "cc"), "-shared", "-fPIC", "-xc", "-o", str(lib), "-"],
+                       input=b"double ffi_sum(long long x, double y) { return x+y; }", check=True)
+        self.src.write_text("extern fn ffi_sum(x:int, y:float) -> float; "
+                            "fn main() { print(ffi_sum(2, 3.5)); }")
+        self.assertIn(b"--lib", invoke("run", self.src)[2])
+        for mode in MODES:
+            self.assertEqual(invoke("run", self.src, "--mode", mode, "--lib", lib),
+                             (0, b"5.5\n", b""))
+
     def test_containers(self):
         source = r'''
         fn id<T>(v:T) -> T { return v; }
@@ -160,6 +216,8 @@ class BackendTests(unittest.TestCase):
 
     def test_runtime_errors(self):
         cases = [
+            ("arg(0)", "arg", "argument out of bounds"),
+            (r'read_file("a\0b")', "read_file", "file read error"),
             ("pop(vec[int]())", "pop", "pop from empty vector"),
             ('map[int]()["a"]', '["a"]', "missing map key"),
             ("1.0 / 0.0", "/", "division by zero"),

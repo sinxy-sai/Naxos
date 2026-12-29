@@ -33,15 +33,56 @@ class Frame:
         return cls(fn, args + [None] * (len(fn.types) - len(args)), destination)
 
 
+class HeapBytes(bytes):
+    """Distinguish dynamic storage from literals even for empty strings."""
+
+    def __new__(cls, data, size=None):
+        obj = super().__new__(cls, data)
+        obj.charge = (len(obj) if size is None else size) + 8
+        return obj
+
+
 class Vector(list):
     capacity = 0
+
+
+def live_bytes(stack):
+    """Recompute the logical charge. Python owns the actual VM objects."""
+    pending = [value for frame in stack for value in frame.registers]
+    seen = set()
+    total = 0
+    while pending:
+        item = pending.pop()
+        if isinstance(item, memoryview):
+            item = item.obj
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, HeapBytes):
+            total += item.charge
+        elif isinstance(item, array):
+            total += 8 + len(item) * 8
+        elif isinstance(item, dict):
+            total += 32
+            if item:
+                total += 8 + max(4, 1 << (len(item) - 1).bit_length()) * 48
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            if isinstance(item, Vector):
+                total += 32 + (8 + item.capacity * 24 if item.capacity else 0)
+            else:
+                total += 8 + len(item) * 24
+            pending.extend(item)
+    return total
 
 
 class Fault(Exception):
     """A Naxos runtime error, reported at the currently executing instruction."""
 
 
-def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO) -> int:
+def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO,
+            argv=(), externals=None) -> int:
     stack = [Frame.enter(program.functions["main"], [], None)]
     used = 0
 
@@ -51,8 +92,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
             reserve(max(4, 2 * n) * stride)
 
     def reserve(size: int):
-        # Match the 8-byte allocation header used in the native runtime.
+        # Match the logical charge and collection point of the native heap.
         nonlocal used
+        if used + size + 8 > HEAP_LIMIT:
+            used = live_bytes(stack)
         used += size + 8
         if used > HEAP_LIMIT:
             raise Fault("heap limit exceeded")
@@ -111,6 +154,12 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     if a == (op == "br_true"):
                         frame.pc = data
                     continue
+                case "extern":
+                    if not externals or data not in externals:
+                        raise Fault("external function unavailable")
+                    result = externals[data](*(regs[i] for i in args))
+                    if inst.dst is None:
+                        continue
                 case "call":
                     if len(stack) >= MAX_DEPTH:
                         raise Fault("call depth limit exceeded")
@@ -177,18 +226,39 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = memoryview(a)[b:end]
                 case "concat":
                     reserve(len(a) + len(b))
-                    result = bytes(a) + bytes(b)
+                    result = HeapBytes(bytes(a) + bytes(b))
                 case "text":
                     reserve(20)
-                    result = display(a)
-                case "read":
+                    result = HeapBytes(display(a), 20)
+                case "argc":
+                    result = len(argv)
+                case "arg":
+                    if not 0 <= a < len(argv):
+                        raise Fault("argument out of bounds")
+                    result = argv[a].encode()
+                case "write_file" | "append_file":
                     try:
-                        result = stdin.read(INPUT_LIMIT + 1)
-                    except OSError as exc:
-                        raise Fault("input error") from exc
+                        with open(bytes(a), "wb" if op == "write_file" else "ab") as file:
+                            file.write(b)
+                    except (OSError, ValueError) as exc:
+                        raise Fault("file write error") from exc
+                    continue
+                case "read" | "read_file":
+                    try:
+                        if op == "read_file":
+                            with open(bytes(a), "rb") as file:
+                                result = file.read(INPUT_LIMIT + 1)
+                        else:
+                            result = stdin.read(INPUT_LIMIT + 1)
+                    except (OSError, ValueError) as exc:
+                        raise Fault("input error" if op == "read" else "file read error") from exc
                     if len(result) > INPUT_LIMIT:
                         raise Fault("input limit exceeded")
                     reserve(len(result))
+                    result = HeapBytes(result)
+                case "collect":
+                    used = live_bytes(stack)
+                    continue
                 case "write" | "print":
                     try:
                         stdout.write(display(a))

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .compiler import compile_project
 from .project import Project
-from . import packages, incremental
+from . import packages, incremental, ffi
 from .lexer import Diagnostic
 from .vm import execute
 
@@ -38,6 +38,8 @@ def arguments() -> argparse.ArgumentParser:
     emit.add_argument("--kind", choices=("bytecode", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit):
         cmd.add_argument("source", type=Path, metavar="FILE.nax")
+    for cmd in (run, build):
+        cmd.add_argument("--lib", type=Path, help="trusted shared library for extern functions")
     for cmd in (run, build, emit):
         cmd.add_argument("-O", type=int, choices=range(4), default=2, help="LLVM optimization level (default 2)")
     for cmd in (build, emit):
@@ -76,16 +78,19 @@ def dispatch(args) -> int:
     if args.command == "check":
         print(f"{path}: OK")
         return 0
+    if args.command in ("run", "build") and program.externals and not args.lib:
+        raise ValueError("extern functions require --lib PATH to a trusted shared library")
     if args.command == "run":
         if args.mode == "vm":
-            return execute(program, sys.stdin.buffer, sys.stdout.buffer, sys.stderr.buffer)
+            return execute(program, sys.stdin.buffer, sys.stdout.buffer, sys.stderr.buffer,
+                           args.argv, ffi.load(program, args.lib))
         code = native(program, args.O)
         if args.mode == "jit":
-            return code.jit()
+            return code.jit(args.argv, ffi.load(program, args.lib))
         with TemporaryDirectory() as folder:
             exe = Path(folder) / ("program" + EXE)
-            code.build(exe)
-            return subprocess.run([str(exe)]).returncode
+            code.build(exe, args.lib)
+            return subprocess.run([str(exe), *args.argv]).returncode
 
     output = args.output
     if args.command == "build":
@@ -96,13 +101,13 @@ def dispatch(args) -> int:
                    or (output.exists() and any(output.samefile(src) for src in project.sources))):
         raise ValueError("refusing to overwrite a Naxos source file")
     if args.command == "build":
-        if args.incremental:
+        if args.incremental and not args.lib:
             key = incremental.fingerprint(project.sources, args.O, args.debug)
             if incremental.stamp(output, key):
                 print(f"{output}: up to date")
                 return 0
-        native(program, args.O, args.debug).build(output)
-        if args.incremental:
+        native(program, args.O, args.debug).build(output, args.lib)
+        if args.incremental and not args.lib:
             incremental.stamp(output, key, save=True)
         print(output)
         return 0
@@ -119,7 +124,10 @@ def dispatch(args) -> int:
 
 
 def main(argv=None) -> int:
-    args = arguments().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    index = argv.index("--") if argv[:1] == ["run"] and "--" in argv else len(argv)
+    args = arguments().parse_args(argv[:index])
+    args.argv = argv[index + 1:]
     try:
         return dispatch(args)
     except RecursionError:

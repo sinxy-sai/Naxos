@@ -17,7 +17,8 @@ I32 = ir.IntType(32)
 I64 = ir.IntType(64)
 PTR = I8.as_pointer()
 VOID = ir.VoidType()
-SLICE = ir.LiteralStructType([PTR, I64])
+PAIR = ir.LiteralStructType([PTR, I64])
+SLICE = ir.LiteralStructType([PTR, I64, PTR])
 DOUBLE = ir.DoubleType()
 TYPES = {"float": DOUBLE, "bool": I1, "int": I64, "str": SLICE, "[int]": SLICE, "void": VOID}
 WINDOWS = os.name == "nt"
@@ -42,17 +43,32 @@ class Module:
         self.failed = ir.GlobalVariable(self.ir, I1, "failed")
         self.failed.linkage = "internal"
         self.failed.initializer = I1(0)
-        self.declare("nx_alloc", PTR, I64, I64)
+        self.declare("nx_alloc", PTR, I64, I64, I1)
+        self.declare("nx_enter", VOID, PTR, I64)
+        self.declare("nx_leave", VOID)
+        self.declare("nx_collect", VOID)
         self.declare("nx_decimal", I64, PTR, I64)
         self.declare("nx_write", I1, I32, PTR, I64)
-        self.declare("nx_read", SLICE, I64, I64)
+        self.declare("nx_read", PAIR, I64, I64)
         self.declare("nx_release", VOID)
         self.declare("memcmp", I32, PTR, PTR, I64)
         self.declare("memcpy", PTR, PTR, PTR, I64)
         self.declare("nx_find", I64, PTR, PTR, I64)
         self.declare("nx_append", PTR, PTR, I64, I64)
+        self.declare("nx_open", PTR, PTR, I64, PTR)
+        self.declare("nx_file_read", PAIR, PTR, I64, I64)
+        self.declare("fwrite", I64, PTR, I64, I64, PTR)
+        self.declare("fclose", I32, PTR)
+        self.declare("strlen", I64, PTR)
+        self.argc = ir.GlobalVariable(self.ir, I64, "nx_argc")
+        self.argv = ir.GlobalVariable(self.ir, PTR.as_pointer(), "nx_argv")
+        for var in (self.argc, self.argv):
+            var.linkage = "internal"
+            var.initializer = ir.Constant(var.value_type, None)
         self.io_adapters()
 
+        for name, (params, result) in program.externals.items():
+            self.declare(name, TYPES[result], *(TYPES[typ] for typ in params))
         self.functions = {}
         for fn in program.functions.values():
             params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
@@ -89,8 +105,10 @@ class Module:
                 b.ret(b.call(func, [fd, ptr, count]))
 
     def entry(self):
-        main = self.declare("main", I32)
+        main = self.declare("main", I32, I32, PTR.as_pointer())
         b = ir.IRBuilder(main.append_basic_block("entry"))
+        b.store(b.sub(b.zext(main.args[0], I64), I64(1)), self.argc)
+        b.store(b.gep(main.args[1], [I64(1)]), self.argv)
         if WINDOWS:
             # Keep redirected UTF-8 bytes and newlines identical to the VM.
             mode = self.declare("_setmode", I32, I32, I32)
@@ -145,11 +163,19 @@ class FunctionEmitter:
         self.b = ir.IRBuilder(self.func.append_basic_block("entry"))
         # A register has a stable type. LLVM promotes these slots to SSA.
         self.slots = [self.b.alloca(module.type_of(t), name=f"r{i}") for i, t in enumerate(fn.types)]
-        for slot, param in zip(self.slots, self.func.args[1:]):
-            self.b.store(param, slot)
+        # The shadow stack keeps only heap owners, never interior slice pointers.
+        refs = [i for i, t in enumerate(fn.types) if module.type_of(t) in (PTR, SLICE)]
+        roots = self.b.alloca(PTR, I32(len(refs) + 2))
+        self.roots = {r: self.b.gep(roots, [I64(i + 2)]) for i, r in enumerate(refs)}
+        for addr in self.roots.values():
+            self.b.store(PTR(None), addr)
+        self.runtime("nx_enter", self.b.bitcast(roots, PTR), I64(len(refs)))
+        for i, param in enumerate(self.func.args[1:]):
+            self.assign(i, param)
         self.scratch = self.b.alloca(I8, I32(64), name="digits")
         self.abort = self.func.append_basic_block("abort")
         ret = ir.IRBuilder(self.abort)
+        ret.call(module.ir.globals["nx_leave"], [])
         if fn.result == "void":
             ret.ret_void()
         else:
@@ -183,6 +209,7 @@ class FunctionEmitter:
                     yes, no = no, yes
                 b.cbranch(args[0], yes, no)
             elif inst.op == "ret":
+                self.runtime("nx_leave")
                 if args:
                     b.ret(args[0])
                 else:
@@ -190,7 +217,17 @@ class FunctionEmitter:
             else:
                 result = self.instruction(inst, args)
                 if inst.dst is not None:
-                    b.store(result, self.slots[inst.dst])
+                    self.assign(inst.dst, result)
+
+    def owner(self, value):
+        if value.type == SLICE:
+            return self.b.extract_value(value, 2)
+        return value if value.type == PTR else PTR(None)
+
+    def assign(self, reg, value):
+        self.b.store(value, self.slots[reg])
+        if reg in self.roots:
+            self.b.store(self.owner(value), self.roots[reg])
 
     def runtime(self, name, *args):
         return self.b.call(self.module.ir.globals[name], args)
@@ -208,14 +245,15 @@ class FunctionEmitter:
         b.branch(self.abort)
         b.position_at_end(ok)
 
-    def allocate(self, inst, size):
-        ptr = self.runtime("nx_alloc", size, I64(HEAP_LIMIT))
+    def allocate(self, inst, size, scan=False):
+        ptr = self.runtime("nx_alloc", size, I64(HEAP_LIMIT), I1(scan))
         self.guard(inst, self.b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
         return ptr
 
-    def pair(self, ptr, length):
+    def pair(self, ptr, length, owner=None):
         first = self.b.insert_value(ir.Constant(SLICE, ir.Undefined), ptr, 0)
-        return self.b.insert_value(first, length, 1)
+        pair = self.b.insert_value(first, length, 1)
+        return self.b.insert_value(pair, ptr if owner is None else owner, 2)
 
     def unpack(self, pair):
         return self.b.extract_value(pair, 0), self.b.extract_value(pair, 1)
@@ -231,7 +269,10 @@ class FunctionEmitter:
     def slot_store(self, addr, value):
         b = self.b
         b.store(value, b.bitcast(addr, value.type.as_pointer()))
-        b.store(I8(int(value.type in (PTR, SLICE))), b.gep(addr, [I64(16)]))
+        b.store(self.owner(value), b.bitcast(b.gep(addr, [I64(16)]), PTR.as_pointer()))
+
+    def buffer(self, obj):
+        return self.b.load(self.b.bitcast(self.b.gep(obj, [I64(16)]), PTR.as_pointer()))
 
     def slot_load(self, inst, addr):
         typ = self.module.type_of(self.fn.types[inst.dst])
@@ -263,7 +304,7 @@ class FunctionEmitter:
             b.position_at_end(update)
         else:
             self.guard(inst, missing, "missing map key" if is_map else "index out of bounds")
-        buf = b.load(b.bitcast(obj, PTR.as_pointer()))
+        buf = self.buffer(obj)
         offset = b.mul(index, I64(48 if is_map else 24))
         addr = b.gep(buf, [b.add(offset, I64(24)) if is_map else offset])
         if inst.op == "load":
@@ -290,7 +331,7 @@ class FunctionEmitter:
         match op:
             case "const":
                 if isinstance(data, bytes):
-                    return self.pair(self.module.string(data), I64(len(data)))
+                    return self.pair(self.module.string(data), I64(len(data)), PTR(None))
                 return self.module.type_of(self.fn.types[inst.dst])(data)
             case "copy":
                 return x
@@ -321,6 +362,8 @@ class FunctionEmitter:
                 cmp = self.runtime("memcmp", a, c, b.select(same, an, I64(0)))
                 equal = b.and_(same, b.icmp_signed("==", cmp, I32(0)))
                 return equal if op == "==" else b.not_(equal)
+            case "extern":
+                return self.runtime(data, *values)
             case "call":
                 depth = self.func.args[0]
                 self.guard(inst, b.icmp_unsigned(">=", depth, I32(MAX_DEPTH)),
@@ -331,7 +374,7 @@ class FunctionEmitter:
                 b.position_at_end(ok)
                 return result
             case "record":
-                obj = self.allocate(inst, I64(len(values) * 24))
+                obj = self.allocate(inst, I64(len(values) * 24), scan=True)
                 for i, value in enumerate(values):
                     self.slot_store(b.gep(obj, [I64(i * 24)]), value)
                 return obj
@@ -341,7 +384,7 @@ class FunctionEmitter:
                     return self.slot_load(inst, addr)
                 self.slot_store(addr, y)
             case "container":
-                return self.allocate(inst, I64(24))
+                return self.allocate(inst, I64(24), scan=True)
             case "len":
                 if x.type == PTR:
                     return b.load(self.length_ptr(x))
@@ -354,10 +397,11 @@ class FunctionEmitter:
                 self.guard(inst, b.icmp_unsigned("==", n, I64(0)), "pop from empty vector")
                 index = b.sub(n, I64(1))
                 b.store(index, size)
-                buf = b.load(b.bitcast(x, PTR.as_pointer()))
+                buf = self.buffer(x)
                 addr = b.gep(buf, [b.mul(index, I64(24))])
-                b.store(I8(0), b.gep(addr, [I64(16)]))
-                return self.slot_load(inst, addr)
+                result = self.slot_load(inst, addr)
+                b.store(PTR(None), b.bitcast(b.gep(addr, [I64(16)]), PTR.as_pointer()))
+                return result
             case "load" | "store" | "has" if x.type == PTR:
                 return self.container_access(inst, values, typ.startswith("map["))
             case "ints":
@@ -378,7 +422,7 @@ class FunctionEmitter:
                 end = values[2]
                 bad = b.or_(b.icmp_unsigned(">", y, end), b.icmp_unsigned(">", end, size))
                 self.guard(inst, bad, "slice out of bounds")
-                return self.pair(b.gep(ptr, [y]), b.sub(end, y))
+                return self.pair(b.gep(ptr, [y]), b.sub(end, y), self.owner(x))
             case "concat":
                 first, n = self.unpack(x)
                 second, m = self.unpack(y)
@@ -388,14 +432,38 @@ class FunctionEmitter:
                 self.runtime("memcpy", b.gep(ptr, [n]), second, m)
                 return self.pair(ptr, total)
             case "text":
-                return self.pair(*self.decimal(self.allocate(inst, I64(20)), x))
-            case "read":
-                result = self.runtime("nx_read", I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                owner = self.allocate(inst, I64(20))
+                return self.pair(*self.decimal(owner, x), owner)
+            case "argc":
+                return b.load(self.module.argc)
+            case "arg":
+                self.guard(inst, b.icmp_unsigned(">=", x, b.load(self.module.argc)), "argument out of bounds")
+                ptr = b.load(b.gep(b.load(self.module.argv), [x]))
+                return self.pair(ptr, self.runtime("strlen", ptr), PTR(None))
+            case "write_file" | "append_file":
+                mode = self.module.string(b"wb" if op == "write_file" else b"ab")
+                file = self.runtime("nx_open", *self.unpack(x), mode)
+                self.guard(inst, b.icmp_unsigned("==", file, PTR(None)), "file write error")
+                ptr, size = self.unpack(y)
+                n = self.runtime("fwrite", ptr, I64(1), size, file)
+                status = self.runtime("fclose", file)
+                self.guard(inst, b.or_(b.icmp_signed("!=", n, size), b.icmp_signed("!=", status, I32(0))),
+                           "file write error")
+            case "read" | "read_file":
+                if op == "read_file":
+                    file = self.runtime("nx_open", *self.unpack(x), self.module.string(b"rb"))
+                    self.guard(inst, b.icmp_unsigned("==", file, PTR(None)), "file read error")
+                    result = self.runtime("nx_file_read", file, I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                else:
+                    result = self.runtime("nx_read", I64(INPUT_LIMIT), I64(HEAP_LIMIT))
                 ptr, size = self.unpack(result)
-                self.guard(inst, b.icmp_signed("<", size, I64(0)), "input error")
+                self.guard(inst, b.icmp_signed("<", size, I64(0)),
+                           "input error" if op == "read" else "file read error")
                 self.guard(inst, b.icmp_unsigned(">", size, I64(INPUT_LIMIT)), "input limit exceeded")
                 self.guard(inst, b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
-                return result
+                return self.pair(ptr, size)
+            case "collect":
+                self.runtime("nx_collect")
             case "write" | "print":
                 if typ == "int":
                     self.output(inst, *self.decimal(self.scratch, x))

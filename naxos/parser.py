@@ -66,11 +66,12 @@ class Parser:
                     raise
                 errors.append(exc)
                 # Only resume where a fresh top-level declaration can start.
-                while self.token.kind not in ("fn", "import", "struct", "enum", "eof"):
+                while self.token.kind not in ("fn", "extern", "import", "struct", "enum", "eof"):
                     self.take()
         return items
 
     def function(self) -> ast.Function:
+        external = self.accept("extern")
         self.expect("fn")
         name = self.expect("name")
         generic = None
@@ -82,6 +83,9 @@ class Parser:
         result = "void"
         if self.accept("->") and not self.accept("void"):
             result = self.value_type()
+        if external:
+            self.expect(";")
+            return ast.Function(name, params, result, [], generic, True)
         return ast.Function(name, params, result, self.block(), generic)
 
     def parameters(self, end: str) -> list[tuple[Token, str]]:
