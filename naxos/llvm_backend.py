@@ -1,6 +1,7 @@
 """Lower Naxos register bytecode to LLVM IR. Both native modes start here."""
 
 import os
+from pathlib import Path
 from importlib.resources import files
 
 from llvmlite import binding as llvm, ir
@@ -22,11 +23,20 @@ WINDOWS = os.name == "nt"
 
 
 class Module:
-    def __init__(self, program: Program, triple: str, layout: str):
+    def __init__(self, program: Program, triple: str, layout: str, debug=False):
         self.program = program
         self.ir = ir.Module(name="Naxos")
         self.ir.triple = triple
         self.ir.data_layout = layout
+        self.debug = debug
+        if debug:
+            self.ir.add_named_metadata("llvm.module.flags", [I32(2), "Debug Info Version", I32(3)])
+            self.ir.add_named_metadata("llvm.module.flags", [I32(2), "Dwarf Version", I32(4)])
+            self.unit = self.ir.add_debug_info("DICompileUnit", {
+                "language": ir.DIToken("DW_LANG_C"), "file": self.debug_file(program.path),
+                "producer": "Naxos", "runtimeVersion": 0, "emissionKind": ir.DIToken("LineTablesOnly"),
+            }, is_distinct=True)
+            self.ir.add_named_metadata("llvm.dbg.cu", self.unit)
         self.strings = {}
         self.failed = ir.GlobalVariable(self.ir, I1, "failed")
         self.failed.linkage = "internal"
@@ -50,6 +60,10 @@ class Module:
         for fn in program.functions.values():
             FunctionEmitter(self, fn).emit()
         self.entry()
+
+    def debug_file(self, path):
+        file = Path(path).absolute()
+        return self.ir.add_debug_info("DIFile", {"filename": file.name, "directory": str(file.parent)})
 
     def declare(self, name, result, *params):
         return ir.Function(self.ir, ir.FunctionType(result, params), name)
@@ -113,6 +127,15 @@ class FunctionEmitter:
         self.module = module
         self.fn = fn
         self.func = module.functions[fn.name]
+        if module.debug:
+            token = fn.token
+            file = module.debug_file(token.path)
+            self.scope = module.ir.add_debug_info("DISubprogram", {
+                "name": fn.name, "scope": file, "file": file, "line": token.line,
+                "type": module.ir.add_debug_info("DISubroutineType", {"types": module.ir.add_metadata([])}),
+                "unit": module.unit, "spFlags": ir.DIToken("DISPFlagDefinition"),
+            }, is_distinct=True)
+            self.func.set_metadata("dbg", self.scope)
         self.b = ir.IRBuilder(self.func.append_basic_block("entry"))
         # A register has a stable type. LLVM promotes these slots to SSA.
         self.slots = [self.b.alloca(TYPES[t], name=f"r{i}") for i, t in enumerate(fn.types)]
@@ -141,6 +164,10 @@ class FunctionEmitter:
                 if not b.block.is_terminated:
                     b.branch(blocks[pc])
                 b.position_at_end(blocks[pc])
+            if self.module.debug:
+                b.debug_metadata = self.module.ir.add_debug_info("DILocation", {
+                    "line": inst.token.line, "column": inst.token.column, "scope": self.scope,
+                })
             args = [b.load(self.slots[i]) for i in inst.args]
             if inst.op == "jump":
                 b.branch(blocks[inst.data])
