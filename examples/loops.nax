@@ -1,0 +1,18 @@
+struct Counter { total: int }
+
+fn main() {
+    let squares = vec[int]();
+    for i in 1..6 { push(squares, i * i); }
+    let counter = Counter(0);
+    for n in squares {
+        if n == 9 { continue; }
+        counter.total += n;
+    }
+    print(counter.total);
+    let counts = map[int]();
+    counts["digits"] = 0;
+    for byte in "a1b2" {
+        if byte >= 48 && byte <= 57 { counts["digits"] += 1; }
+    }
+    print(counts["digits"]);
+}

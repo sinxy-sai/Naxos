@@ -204,6 +204,45 @@ class BackendTests(unittest.TestCase):
         '''
         self.compare(source, b"ok\n99\n99\n100\nfalse\n-1.5\n5\ntrue\n")
 
+    def test_loop_and_assignment_order(self):
+        source = """
+        fn index() -> int { write("I"); return 0; }
+        fn update(a:[int]) -> int { write("U"); a[0] = 100; return 2; }
+        fn limit() -> int { write("L"); return 3; }
+        fn main() {
+            let a = ints(1);
+            a[0] = 10;
+            a[index()] += update(a);
+            for x in a { print(x); }
+            let mut v = vec[int]();
+            push(v, 1);
+            push(v, 2);
+            let alias = v;
+            for x in v {
+                v = vec[int]();
+                push(alias, 99);
+                write(x);
+            }
+            for i in 0..limit() {
+                for j in 0..4 {
+                    if j == 1 { continue; }
+                    if j == 2 { break; }
+                    write(i);
+                }
+            }
+            let mut x = 12;
+            x -= 2;
+            x *= 5;
+            x /= 3;
+            x %= 5;
+            print(x);
+            let mut s = "a";
+            s += "b";
+            print(s);
+        }
+        """
+        self.compare(source, b"IU12\n12L0121\nab\n")
+
     def test_argument_order(self):
         source = """
         fn next(a: [int]) -> int { a[0] = a[0] + 1; return a[0]; }
@@ -247,6 +286,7 @@ class BackendTests(unittest.TestCase):
     def test_all_examples(self):
         examples = {
             "generics.nax": "7\nupdated\n42\n",
+            "loops.nax": "46\n2\n",
             "types.nax": "3\n",
             "hello.nax": "你好，Naxos!\n42\n",
             "primes.nax": "2\n3\n5\n7\n11\n13\n17\n19\n23\n29\n31\n37\n41\n43\n47\n",

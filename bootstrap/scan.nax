@@ -10,7 +10,7 @@ fn name_start(c: int) -> bool {
 }
 
 fn keyword(s: str) -> bool {
-    return s == "extern" || s == "struct" || s == "enum" || s == "vec" || s == "map" || s == "float" ||
+    return s == "for" || s == "in" || s == "extern" || s == "struct" || s == "enum" || s == "vec" || s == "map" || s == "float" ||
            s == "import" || s == "fn" || s == "let" || s == "mut" || s == "if" ||
            s == "else" || s == "while" || s == "break" || s == "continue" ||
            s == "return" || s == "true" || s == "false" || s == "int" ||
@@ -27,7 +27,8 @@ fn contains(chars: str, c: int) -> bool {
 }
 
 fn double_op(s: str) -> bool {
-    return s == "->" || s == "==" || s == "!=" || s == "<=" ||
+    return s == ".." || s == "+=" || s == "-=" || s == "*=" || s == "/=" || s == "%=" ||
+           s == "->" || s == "==" || s == "!=" || s == "<=" ||
            s == ">=" || s == "&&" || s == "||";
 }
 

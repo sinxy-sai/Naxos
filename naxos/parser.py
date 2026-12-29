@@ -134,6 +134,12 @@ class Parser:
             if self.accept("else"):
                 other = [self.statement()] if self.token.kind == "if" else self.block()
             return ast.If(token, condition, body, other)
+        if self.accept("for"):
+            name = self.expect("name")
+            self.expect("in")
+            source = self.expression()
+            stop = self.expression() if self.accept("..") else None
+            return ast.For(token, name, source, stop, self.block())
         if self.accept("while"):
             return ast.While(token, self.expression(), self.block())
         stmt: ast.Stmt
@@ -150,10 +156,11 @@ class Parser:
             stmt = ast.LoopControl(token)
         else:
             expr = self.expression()
-            if self.accept("="):
+            if self.token.kind in ("=", "+=", "-=", "*=", "/=", "%="):
+                op = self.take()
                 if not isinstance(expr, (ast.Name, ast.Index, ast.Member)):
                     raise Diagnostic(token, "invalid assignment target")
-                stmt = ast.Assign(token, expr, self.expression())
+                stmt = ast.Assign(token, expr, op, self.expression())
             else:
                 if not isinstance(expr, ast.Call):
                     raise Diagnostic(token, "expected a function call or assignment")

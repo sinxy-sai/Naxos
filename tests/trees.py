@@ -36,6 +36,11 @@ def normalize(n):
         return row("return") if n.value is None else row("return", "", normalize(n.value))
     if isinstance(n, ast.If):
         return row("if", "", normalize(n.condition), block(n.then_body), block(n.else_body))
+    if isinstance(n, ast.For):
+        bounds = [normalize(n.source)]
+        if n.stop:
+            bounds.append(normalize(n.stop))
+        return row("for", n.name.text, *bounds, block(n.body))
     if isinstance(n, ast.While):
         return row("while", "", normalize(n.condition), block(n.body))
     if isinstance(n, ast.LoopControl):
@@ -43,7 +48,7 @@ def normalize(n):
     if isinstance(n, ast.ExprStmt):
         return row("expr", "", normalize(n.expr))
     if isinstance(n, ast.Assign):
-        return row("assign", "", normalize(n.target), normalize(n.value))
+        return row("assign", n.op.kind, normalize(n.target), normalize(n.value))
     if isinstance(n, (ast.Literal, ast.Name)):
         return row(n.token.kind, t)
     if isinstance(n, ast.Index):

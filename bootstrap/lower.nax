@@ -357,7 +357,6 @@ fn call(f: Function, n: Node) -> int {
 fn binary(f: Function, n: Node) -> int {
     let op = n.value;
     let a = value(f, n.kids[0]);
-    let t = typ(f, a);
     if op == "&&" || op == "||" {
         require(f, n, a, "bool");
         let dst = produce(f, "copy", "bool", one(a), "");
@@ -370,7 +369,11 @@ fn binary(f: Function, n: Node) -> int {
         skip.data = text(len(f.ops));
         return dst;
     }
-    let b = value(f, n.kids[1]);
+    return operation_value(f, n, op, a, value(f, n.kids[1]));
+}
+
+fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
+    let t = typ(f, a);
     require(f, n, b, t);
     let args = two(a, b);
     if op == "+" && t == "str" { return produce(f, "concat", t, args, ""); }
@@ -387,7 +390,13 @@ fn binary(f: Function, n: Node) -> int {
 }
 
 // Read and write share address calculation. Evaluate the right side last.
-fn access(f: Function, n: Node, store: bool, rhs: Node) -> int {
+fn assigned(f: Function, stmt: Node, old: int) -> int {
+    let right = value(f, stmt.kids[1]);
+    if stmt.value == "=" { return right; }
+    return operation_value(f, stmt, slice(stmt.value, 0, 1), old, right);
+}
+
+fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     let base = n.kids[0];
     let decls = f.mod.decls;
     if n.tag == "member" && base.tag == "name" && has(decls, base.value) &&
@@ -432,7 +441,16 @@ fn access(f: Function, n: Node, store: bool, rhs: Node) -> int {
         push(args, idx);
     }
     if store {
-        let r = value(f, rhs);
+        let mut old = -1;
+        if stmt.value != "=" {
+            // A load owns its argument list. Do not append the store value to it.
+            if op == "setfield" {
+                old = produce(f, "getfield", elem, one(obj), field);
+            } else {
+                old = produce(f, "load", elem, two(obj, args[1]), "");
+            }
+        }
+        let r = assigned(f, stmt, old);
         require(f, n, r, elem);
         push(args, r);
         elem = "void";
@@ -508,11 +526,11 @@ fn lower_statement(f: Function, n: Node, base: int) -> bool {
         let target = items[0];
         if target.tag == "name" {
             let dst = lookup(f, target, true);
-            let r = value(f, items[1]);
+            let r = assigned(f, n, dst);
             require(f, n, r, typ(f, dst));
             emit(f, "copy", dst, one(r), "");
         } else {
-            access(f, target, true, items[1]);
+            access(f, target, true, n);
         }
     } else if k == "expr" {
         if items[0].tag == "call" { call(f, items[0]); } else { value(f, items[0]); }
@@ -542,6 +560,8 @@ fn lower_statement(f: Function, n: Node, base: int) -> bool {
         skip.data = text(len(f.ops));
         let right = lower_block(f, items[2], len(f.locals));
         return left || right;
+    } else if k == "for" {
+        lower_for(f, n);
     } else if k == "while" {
         let loop = Loop(len(f.ops), vec[Op]());
         push(f.loops, loop);
@@ -564,6 +584,50 @@ fn lower_statement(f: Function, n: Node, base: int) -> bool {
         return false;
     }
     return true;
+}
+
+fn lower_for(f: Function, n: Node) {
+    let range = len(n.kids) == 3;
+    let mut source = value(f, n.kids[0]);
+    let mut cursor = -1;
+    let mut limit = -1;
+    let mut item = "int";
+    if range {
+        require(f, n, source, "int");
+        cursor = produce(f, "copy", "int", one(source), "");
+        let end = value(f, n.kids[1]);
+        require(f, n, end, "int");
+        limit = produce(f, "copy", "int", one(end), "");
+    } else {
+        let t = typ(f, source);
+        if starts(t, "vec[") {
+            item = inner(t);
+        } else if t != "[int]" && t != "str" {
+            reject(f, n, "expected a range, vector, integer array or string");
+            return;
+        }
+        source = produce(f, "copy", t, one(source), "");
+        cursor = produce(f, "const", "int", vec[int](), "0");
+        limit = produce(f, "len", "int", one(source), "");
+    }
+    let step = produce(f, "const", "int", vec[int](), "1");
+    let loop = Loop(len(f.ops), vec[Op]());
+    push(f.loops, loop);
+    let test = produce(f, "<", "bool", two(cursor, limit), "");
+    push(loop.exits, emit(f, "br_false", -1, one(test), ""));
+    let base = len(f.locals);
+    let dst = bind(f, n, base, item, false);
+    if range {
+        emit(f, "copy", dst, one(cursor), "");
+    } else {
+        emit(f, "load", dst, two(source, cursor), "");
+    }
+    emit(f, "+", cursor, two(cursor, step), "");
+    if lower_block(f, n.kids[len(n.kids) - 1], base) {
+        emit(f, "jump", -1, vec[int](), text(loop.start));
+    }
+    while len(loop.exits) > 0 { pop(loop.exits).data = text(len(f.ops)); }
+    pop(f.loops);
 }
 
 fn lower_block(f: Function, body: Node, base: int) -> bool {
