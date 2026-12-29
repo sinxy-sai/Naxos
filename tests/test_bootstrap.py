@@ -114,7 +114,9 @@ class BootstrapTests(unittest.TestCase):
                 lib.write_text("fn fail_here() {\n" + line + "\n}", "utf-8")
                 rows = subprocess.check_output([self.seed, "bytecode", src], timeout=30)
                 col = line.rindex(marker) + 1
-                error = f"{lib.resolve().as_posix()}:2:{col}: runtime error: {reason}\n".encode()
+                # The bootstrap loader normalizes separators but preserves
+                # the spelling of the input directory (including Windows 8.3 names).
+                error = f"{lib.as_posix()}:2:{col}: runtime error: {reason}\n".encode()
                 self.assertEqual(run_vm(decode(rows)), (70, b"", error))
 
     @unittest.skipUnless(HOST_SUPPORTED, "requires Linux x86-64 with Clang")
