@@ -32,7 +32,17 @@ int64_t nx_os_write(int32_t fd, void *p, int64_t n) { return write(fd, p, n); }
 static int depth, nargs;
 static char **arguments;
 
+static const char *source_path;
+static int source_line, source_column;
+
+static void site(const char *file, int line, int column) {
+    source_path = file;
+    source_line = line;
+    source_column = column;
+}
+
 static _Noreturn void fail(const char *reason) {
+    if (source_path) fprintf(stderr, "%s:%d:%d: ", source_path, source_line, source_column);
     fprintf(stderr, "runtime error: %s\n", reason);
     exit(70);
 }

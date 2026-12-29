@@ -1,5 +1,10 @@
 // Tokenize UTF-8 input, retaining byte offsets and original spelling.
-struct Tok { start: int, kind: str, raw: str }
+struct Tok { start: int, kind: str, raw: str, line: int, column: int }
+struct Position { offset: int, line: int, column: int }
+
+fn token(start: int, kind: str, raw: str) -> Tok {
+    return Tok(start, kind, raw, 0, 0);
+}
 
 fn digit(c: int) -> bool {
     return c >= 48 && c <= 57;
@@ -32,23 +37,26 @@ fn double_op(s: str) -> bool {
            s == ">=" || s == "&&" || s == "||";
 }
 
-// Only compute Unicode columns on failure. Each leading byte counts once.
-fn diagnose(s: str, start: int, reason: str) {
-    let mut i = 0;
-    let mut line = 1;
-    let mut column = 1;
-    while i < start {
-        if s[i] == 10 {
-            line = line + 1;
-            column = 1;
-        } else if s[i] < 128 || s[i] >= 192 {
-            column = column + 1;
+// Count each UTF-8 leading byte once, including within comments and literals.
+fn advance(pos: Position, s: str, start: int) {
+    while pos.offset < start {
+        let c = s[pos.offset];
+        if c == 10 {
+            pos.line += 1;
+            pos.column = 1;
+        } else if c < 128 || c >= 192 {
+            pos.column += 1;
         }
-        i = i + 1;
+        pos.offset += 1;
     }
-    write(line);
+}
+
+fn diagnose(s: str, start: int, reason: str) {
+    let pos = Position(0, 1, 1);
+    advance(pos, s, start);
+    write(pos.line);
     write(":");
-    write(column);
+    write(pos.column);
     write(": error: ");
     print(reason);
 }
@@ -100,9 +108,9 @@ fn scan(s: str) -> vec[Tok] {
             while i < n && (name_start(s[i]) || digit(s[i])) { i = i + 1; }
             let word = slice(s, start, i);
             if keyword(word) {
-                push(tokens, Tok(start, word, word));
+                push(tokens, token(start, word, word));
             } else {
-                push(tokens, Tok(start, "name", word));
+                push(tokens, token(start, "name", word));
             }
             continue;
         }
@@ -111,9 +119,9 @@ fn scan(s: str) -> vec[Tok] {
             if i + 1 < n && s[i] == 46 && digit(s[i + 1]) {
                 i = i + 1;
                 while i < n && digit(s[i]) { i = i + 1; }
-                push(tokens, Tok(start, "decimal", slice(s, start, i)));
+                push(tokens, token(start, "decimal", slice(s, start, i)));
             } else {
-                push(tokens, Tok(start, "number", slice(s, start, i)));
+                push(tokens, token(start, "number", slice(s, start, i)));
             }
             continue;
         }
@@ -132,7 +140,7 @@ fn scan(s: str) -> vec[Tok] {
                 return invalid(s, start, "unknown escape sequence '\\" + character(s, bad) + "'");
             }
             i = i + 1;
-            push(tokens, Tok(start, "string", slice(s, start, i)));
+            push(tokens, token(start, "string", slice(s, start, i)));
             continue;
         }
         if i < n && double_op(slice(s, start, i + 1)) {
@@ -141,8 +149,14 @@ fn scan(s: str) -> vec[Tok] {
             return invalid(s, start, "unexpected character '" + character(s, start) + "'");
         }
         let op = slice(s, start, i);
-        push(tokens, Tok(start, op, op));
+        push(tokens, token(start, op, op));
     }
-    push(tokens, Tok(n, "eof", ""));
+    push(tokens, token(n, "eof", ""));
+    let pos = Position(0, 1, 1);
+    for t in tokens {
+        advance(pos, s, t.start);
+        t.line = pos.line;
+        t.column = pos.column;
+    }
     return tokens;
 }

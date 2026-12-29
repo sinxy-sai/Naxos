@@ -27,8 +27,12 @@ def decode(rows):
     """Adapt the experimental register format to the existing VM for tests."""
     functions = {}
     externals = {}
+    path = ""
     for index, line in enumerate(rows.decode().split("\n")[:-1], 1):
-        token = Token("row", "", index, 1)
+        if line.startswith("source\t"):
+            path = bytes.fromhex(line.split("\t", 1)[1].replace("\\x", "")).decode()
+            continue
+        token = Token("row", "", index, 1, path)
         if line.startswith("foreign\t"):
             _, name, result, *params = line.split("\t")
             externals[name] = params, result
@@ -38,7 +42,8 @@ def decode(rows):
             fn = Function(name, int(count), result, types, [], token)
             functions[name] = fn
             continue
-        op, dst, args, data = line.split("\t", 3)
+        op, dst, args, row, column, data = line.split("\t", 5)
+        token = Token("row", "", int(row), int(column), path)
         dst = None if dst == "-1" else int(dst)
         args = tuple(map(int, args.split(","))) if args else ()
         if op in BRANCHES or op in ("getfield", "setfield"):
@@ -93,6 +98,42 @@ class BootstrapTests(unittest.TestCase):
         result = subprocess.run([self.seed, "check", path], capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"cyclic import", result.stdout)
+
+    def test_bytecode_locations(self):
+        src = self.tmp / "entry.nax"
+        lib = self.tmp / "math helper.nax"
+        src.write_text('import "math helper.nax"; fn main() { fail_here(); }')
+        for expr, marker, reason in [
+            ("print(4 / 0);", "/", "division by zero"),
+            ("let mut x = 5; x %= 0;", "%=", "division by zero"),
+            ("let a = ints(0); a[0] += 1;", "[", "index out of bounds"),
+            ('let m = map[int](); print(m["k"]);', '["k"]', "missing map key"),
+        ]:
+            with self.subTest(expr=expr):
+                line = "    /* 中文 😀 */ " + expr
+                lib.write_text("fn fail_here() {\n" + line + "\n}", "utf-8")
+                rows = subprocess.check_output([self.seed, "bytecode", src], timeout=30)
+                col = line.rindex(marker) + 1
+                error = f"{lib.resolve().as_posix()}:2:{col}: runtime error: {reason}\n".encode()
+                self.assertEqual(run_vm(decode(rows)), (70, b"", error))
+
+    @unittest.skipUnless(HOST_SUPPORTED, "requires Linux x86-64 with Clang")
+    def test_native_locations(self):
+        src = self.tmp / "entry.nax"
+        lib = self.tmp / "math helper.nax"
+        src.write_text('import "math helper.nax"; fn main() { print(42); fail_here(); }')
+        lib.write_text('fn fail_here() {\n  /* 中文 */ print(1 / zero());\n}\nfn zero() -> int { return 0; }',
+                       "utf-8")
+        exe = self.tmp / "native"
+        subprocess.run(["sh", "bootstrap/build.sh", self.seed, src, exe], cwd=ROOT,
+                       check=True, timeout=60)
+        reference = subprocess.run([sys.executable, "-m", "naxos", "run", src], cwd=ROOT,
+                                   capture_output=True, timeout=10)
+        self.assertEqual(reference.returncode, 70)
+        self.assertIn(b"math helper.nax:2:", reference.stderr)
+        result = subprocess.run([exe], capture_output=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (reference.returncode, reference.stdout, reference.stderr))
 
     def test_reject_invalid_sources(self):
         path = self.tmp / "case.nax"
