@@ -68,7 +68,7 @@ python -m naxos emit examples/fibonacci.nax --kind obj -o build/fib.o
 
 Version 0.1.0 supports single-file programs, signed 64-bit integers, booleans, byte strings, fixed-length integer arrays, recursion, branches and loops.
 
-The development branch adds file imports and local packages, [floating point, structs, enums, generic functions, vectors and maps](examples/types.nax), file and argument APIs, explicit numeric C bindings, garbage collection, diagnostic recovery, debug line tables and incremental builds. Only run trusted sources and shared libraries.
+The development branch adds file imports and local packages, [floating point, structs, enums, generic functions, vectors and maps](examples/types.nax), file and argument APIs, explicit C bindings, garbage collection, diagnostic recovery, debug line tables and incremental builds. Only run trusted sources and shared libraries.
 
 On Linux x86-64 with Clang, build the first compiler with `python -m naxos build bootstrap/compiler.nax -O1 -o build/gen1`. Run `bootstrap/verify.sh build/gen1` to compare LLVM IR and example results across subsequent generations without Python. See the [bootstrap guide](bootstrap/README.md) for the scope of this experimental toolchain.
 

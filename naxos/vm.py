@@ -4,6 +4,7 @@ from array import array
 from dataclasses import dataclass
 from typing import BinaryIO
 
+from . import ffi
 from .bytecode import Function, Program, HEAP_LIMIT, INPUT_LIMIT, MAX_DEPTH, RUNTIME_ERROR
 
 
@@ -157,7 +158,7 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                 case "extern":
                     if not externals or data not in externals:
                         raise Fault("external function unavailable")
-                    result = externals[data](*(regs[i] for i in args))
+                    result = ffi.invoke(externals[data], program.externals[data], (regs[i] for i in args))
                     if inst.dst is None:
                         continue
                 case "call":

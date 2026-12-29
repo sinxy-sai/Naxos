@@ -14,16 +14,25 @@ from naxos.bytecode import Function, Instruction, Program, BRANCHES
 from naxos.compiler import compile_source
 from naxos.lexer import Token, Diagnostic, string_value
 from naxos.vm import execute
+from naxos import ffi
+from tests import foreign
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / "bootstrap" / "compiler.nax"
+HOST_SUPPORTED = (sys.platform == "linux" and platform.machine() == "x86_64"
+                  and shutil.which(os.getenv("CLANG", "clang")))
 
 
 def decode(rows):
     """Adapt the experimental register format to the existing VM for tests."""
     functions = {}
+    externals = {}
     for index, line in enumerate(rows.decode().split("\n")[:-1], 1):
         token = Token("row", "", index, 1)
+        if line.startswith("foreign\t"):
+            _, name, result, *params = line.split("\t")
+            externals[name] = params, result
+            continue
         if line.startswith("fn\t"):
             _, name, count, result, *types = line.split("\t")
             fn = Function(name, int(count), result, types, [], token)
@@ -44,15 +53,15 @@ def decode(rows):
                 data = float(data)
             else:
                 data = int(data)
-        elif op != "call":
+        elif op not in ("call", "extern"):
             data = None
         fn.code.append(Instruction(token, op, dst, args, data))
-    return Program("<bootstrap>", functions, set(), {})
+    return Program("<bootstrap>", functions, set(), externals)
 
 
-def run_vm(program):
+def run_vm(program, lib=None):
     out, err = io.BytesIO(), io.BytesIO()
-    status = execute(program, io.BytesIO(), out, err)
+    status = execute(program, io.BytesIO(), out, err, externals=ffi.load(program, lib))
     return status, out.getvalue(), err.getvalue()
 
 
@@ -94,6 +103,10 @@ class BootstrapTests(unittest.TestCase):
             "fn main() { for i in 1..3 { i += 1; } }",
             "fn main() { for x in map[int]() {} }",
             "fn main() { let mut a = 1; a += true; }",
+            "extern fn ffi_bad(x:str) -> str; fn main() {}",
+            "extern fn ffi_bad<T>(x:int); fn main() {}",
+            "extern fn ffi_bad(x:int, x:bool); fn main() {}",
+            "extern fn ffi_bad(x:vec[int]); fn main() {}",
             "struct S { x: Missing } fn main() {}",
             "fn main() { if 1 {} }",
             "fn main() { let x = 0; x = 1; }",
@@ -116,9 +129,22 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual((proc.returncode, proc.stderr), (1, b""))
                 self.assertIn(b"error:", proc.stdout)
 
-    @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64"
-                         and shutil.which(os.getenv("CLANG", "clang")),
-                         "requires Linux x86-64 with Clang for the self-hosted build")
+    @unittest.skipUnless(HOST_SUPPORTED, "requires Linux x86-64 with Clang")
+    def test_external_library(self):
+        lib = foreign.build_library(self.tmp)
+        src = self.tmp / "ffi.nax"
+        src.write_text(foreign.SOURCE, "utf-8")
+        rows = subprocess.check_output([self.seed, "bytecode", src], timeout=30)
+        self.assertEqual(run_vm(decode(rows), lib), (0, foreign.EXPECTED, b""))
+        exe = self.tmp / "app"
+        build = ["sh", "bootstrap/build.sh", self.seed, src, exe]
+        failed = subprocess.run(build, cwd=ROOT, capture_output=True, timeout=60)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"--lib", failed.stderr)
+        subprocess.run([*build, "--lib", lib], cwd=ROOT, check=True, timeout=60)
+        self.assertEqual(subprocess.check_output([exe], timeout=10), foreign.EXPECTED)
+
+    @unittest.skipUnless(HOST_SUPPORTED, "requires Linux x86-64 with Clang")
     def test_fixed_point(self):
         result = subprocess.run(["sh", "bootstrap/verify.sh", self.seed], cwd=ROOT,
                                 capture_output=True, timeout=240)

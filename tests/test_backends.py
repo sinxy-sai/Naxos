@@ -10,6 +10,7 @@ import unittest
 from naxos.lexer import Diagnostic, lex
 from naxos.parser import Parser
 from tests.trees import tree
+from tests import foreign
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("vm", "jit", "aot")
@@ -166,17 +167,14 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(result, (0, b"2\nhello\0--option\n", b""))
             self.assertEqual(file.read_bytes(), b"hello\0--option")
 
-    @unittest.skipIf(os.name == "nt", "Unix shared library fixture")
     def test_external_library(self):
-        lib = self.tmp / "test.so"
-        subprocess.run([os.getenv("CC", "cc"), "-shared", "-fPIC", "-xc", "-o", str(lib), "-"],
-                       input=b"double ffi_sum(long long x, double y) { return x+y; }", check=True)
-        self.src.write_text("extern fn ffi_sum(x:int, y:float) -> float; "
-                            "fn main() { print(ffi_sum(2, 3.5)); }")
+        lib = foreign.build_library(self.tmp)
+        self.src.write_text(foreign.SOURCE, "utf-8")
         self.assertIn(b"--lib", invoke("run", self.src)[2])
         for mode in MODES:
-            self.assertEqual(invoke("run", self.src, "--mode", mode, "--lib", lib),
-                             (0, b"5.5\n", b""))
+            with self.subTest(mode=mode):
+                self.assertEqual(invoke("run", self.src, "--mode", mode, "--lib", lib),
+                                 (0, foreign.EXPECTED, b""))
 
     def test_containers(self):
         source = r'''
