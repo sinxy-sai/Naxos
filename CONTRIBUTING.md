@@ -18,6 +18,10 @@ python -m unittest discover -v
 
 For changes to language semantics, add a focused case in `tests/test_language.py` and compare results across VM, JIT and AOT in `tests/test_backends.py`. Check stdout, stderr and exit status. Update [the syntax guide](docs/syntax.md) and [implementation record](docs/requirements.md) when behavior changes.
 
+## Check self-hosting
+
+The [bootstrap guide](bootstrap/README.md) explains the independent Linux x86-64 build. Install Clang or set `CLANG` to a compatible driver executable for the fixed-point test. Test discovery skips this case when the platform or toolchain is unavailable. Keep the Naxos scanner, parser and lowering passes in sync with language changes.
+
 ## Build release files locally
 
 ```sh

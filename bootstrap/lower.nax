@@ -1,0 +1,630 @@
+// The bootstrap compiler uses the same register operations as naxos/vm.py.
+// Collect signatures before bodies. Specializations join the work queue.
+import "parse.nax";
+
+struct Op { code: str, dst: int, args: vec[int], data: str }
+struct Local { name: str, reg: int, writable: bool }
+struct Loop { start: int, exits: vec[Op] }
+struct Module {
+    files: map[str], active: map[bool], paths: map[str], decls: map[Node],
+    declarations: vec[Node], ids: map[int], queue: vec[Function], bad: bool
+}
+struct Function {
+    mod: Module, decl: Node, name: str, actual: str, result: str,
+    types: vec[str], ops: vec[Op], locals: vec[Local], loops: vec[Loop]
+}
+
+fn problem(m: Module, path: str, n: Node, reason: str) {
+    if !m.bad {
+        write(path);
+        write(":");
+        diagnose(m.files[path], n.tok.start, reason);
+        m.bad = true;
+    }
+}
+
+fn reject(f: Function, n: Node, reason: str) -> int {
+    problem(f.mod, f.mod.paths[f.decl.value], n, reason);
+    return -1;
+}
+
+fn starts(s: str, prefix: str) -> bool {
+    return len(s) >= len(prefix) && slice(s, 0, len(prefix)) == prefix;
+}
+
+fn dynamic(t: str) -> bool { return starts(t, "vec[") || starts(t, "map["); }
+
+fn inner(t: str) -> str { return slice(t, 4, len(t) - 1); }
+
+fn resolve_type(f: Function, t: str) -> str {
+    if dynamic(t) { return slice(t, 0, 4) + resolve_type(f, inner(t)) + "]"; }
+    if t != "" && t == f.decl.kids[0].value { return f.actual; }
+    return t;
+}
+
+fn known(m: Module, t: str) -> bool {
+    if dynamic(t) { return known(m, inner(t)); }
+    return t == "int" || t == "float" || t == "str" || t == "bool" || t == "[int]" ||
+           (has(m.decls, t) && (m.decls[t].tag == "struct" || m.decls[t].tag == "enum"));
+}
+
+fn builtin(s: str) -> bool {
+    return s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
+           s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
+           s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
+           s == "write_file" || s == "append_file";
+}
+
+fn enqueue(m: Module, d: Node, name: str, actual: str) -> Function {
+    if !has(m.ids, name) {
+        let f = Function(m, d, name, actual, "", vec[str](), vec[Op](), vec[Local](), vec[Loop]());
+        f.result = resolve_type(f, d.kids[2].value);
+        m.ids[name] = len(m.queue);
+        push(m.queue, f);
+    }
+    return m.queue[m.ids[name]];
+}
+
+// Collapse lexical aliases before checking the active import stack.
+fn normalize_path(path: str) -> str {
+    let parts = vec[str]();
+    let absolute = starts(path, "/");
+    let mut start = 0;
+    let mut i = 0;
+    while i <= len(path) {
+        if i == len(path) || path[i] == 47 || path[i] == 92 {
+            let part = slice(path, start, i);
+            if part == ".." && len(parts) > 0 && parts[len(parts) - 1] != ".." {
+                pop(parts);
+            } else if part != "" && part != "." && !(absolute && part == "..") {
+                push(parts, part);
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    let mut out = "";
+    i = 0;
+    while i < len(parts) {
+        if absolute || i > 0 { out = out + "/"; }
+        out = out + parts[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn load_module(m: Module, path: str, entry: bool) {
+    let s = read_file(path);
+    m.files[path] = s;
+    m.active[path] = true;
+    let root = parse(s);
+    if root.tag == "error" { m.bad = true; return; }
+    let mut slash = len(path);
+    while slash > 0 && path[slash - 1] != 47 { slash = slash - 1; }
+    let mut i = 0;
+    while i < len(root.kids) && !m.bad {
+        let d = root.kids[i];
+        let name = d.value;
+        if d.tag == "import" {
+            let file = slice(name, 1, len(name) - 1);
+            let other = normalize_path(slice(path, 0, slash) + file);
+            if starts(file, "/") || starts(file, "@") || len(file) < 5 ||
+               slice(file, len(file) - 4, len(file)) != ".nax" {
+                problem(m, path, d, "expected relative .nax file");
+            } else if has(m.active, other) && m.active[other] {
+                problem(m, path, d, "cyclic import");
+            } else if !has(m.files, other) {
+                load_module(m, other, false);
+            }
+        } else if has(m.decls, name) || builtin(name) {
+            problem(m, path, d, "duplicate definition " + name);
+        } else if name == "main" && !entry {
+            problem(m, path, d, "main must be in the entry file");
+        } else if d.tag == "extern" {
+            problem(m, path, d, "extern requires the Python driver");
+        } else {
+            push(m.declarations, d);
+            m.decls[name] = d;
+            m.paths[name] = path;
+            if d.tag == "fn" && d.kids[0].value == "" {
+                enqueue(m, d, name, "");
+            } else if d.tag == "struct" || d.tag == "enum" {
+                let mut fields = d.kids;
+                if d.tag == "struct" { fields = d.kids[0].kids; }
+                let names = map[bool]();
+                let mut j = 0;
+                while j < len(fields) {
+                    if has(names, fields[j].value) { problem(m, path, fields[j], "duplicate member"); }
+                    names[fields[j].value] = true;
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    m.active[path] = false;
+}
+
+// Validate unused declarations as well as signatures reached by calls.
+fn valid_type(m: Module, t: str, generic: str) -> bool {
+    if dynamic(t) { return valid_type(m, inner(t), generic); }
+    return t == generic || known(m, t);
+}
+
+fn validate_signatures(m: Module) {
+    let mut i = 0;
+    while i < len(m.declarations) && !m.bad {
+        let d = m.declarations[i];
+        i = i + 1;
+        if d.tag == "enum" { continue; }
+        let path = m.paths[d.value];
+        let mut fields = d.kids[0].kids;
+        let mut generic = "";
+        if d.tag == "fn" {
+            generic = d.kids[0].value;
+            if generic != "" && (d.value == "main" || known(m, generic)) {
+                problem(m, path, d, "invalid generic parameter");
+            }
+            let result = d.kids[2].value;
+            if result != "void" && !valid_type(m, result, generic) {
+                problem(m, path, d, "unknown return type");
+            }
+            fields = d.kids[1].kids;
+        }
+        let mut j = 0;
+        while j < len(fields) {
+            let field = fields[j];
+            if !valid_type(m, field.kids[0].value, generic) {
+                problem(m, path, field, "unknown type");
+            }
+            j = j + 1;
+        }
+    }
+}
+
+fn one(a: int) -> vec[int] {
+    let v = vec[int]();
+    push(v, a);
+    return v;
+}
+
+fn two(a: int, b: int) -> vec[int] {
+    let v = one(a);
+    push(v, b);
+    return v;
+}
+
+fn reg(f: Function, t: str) -> int {
+    push(f.types, t);
+    return len(f.types) - 1;
+}
+
+fn typ(f: Function, r: int) -> str {
+    if r < 0 { return "void"; }
+    return f.types[r];
+}
+
+fn emit(f: Function, code: str, dst: int, args: vec[int], data: str) -> Op {
+    let op = Op(code, dst, args, data);
+    push(f.ops, op);
+    return op;
+}
+
+fn produce(f: Function, code: str, t: str, args: vec[int], data: str) -> int {
+    let mut dst = -1;
+    if t != "void" { dst = reg(f, t); }
+    emit(f, code, dst, args, data);
+    return dst;
+}
+
+fn require(f: Function, n: Node, r: int, t: str) {
+    if typ(f, r) != t { reject(f, n, "expected " + t + ", found " + typ(f, r)); }
+}
+
+fn bind(f: Function, n: Node, base: int, t: str, writable: bool) -> int {
+    let mut i = base;
+    while i < len(f.locals) {
+        if f.locals[i].name == n.value { return reject(f, n, "duplicate binding " + n.value); }
+        i = i + 1;
+    }
+    let r = reg(f, t);
+    push(f.locals, Local(n.value, r, writable));
+    return r;
+}
+
+fn lookup(f: Function, n: Node, store: bool) -> int {
+    let mut i = len(f.locals);
+    while i > 0 {
+        i = i - 1;
+        let local = f.locals[i];
+        if local.name == n.value {
+            if store && !local.writable { return reject(f, n, "immutable binding " + n.value); }
+            return local.reg;
+        }
+    }
+    return reject(f, n, "unknown variable " + n.value);
+}
+
+fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
+    let op = n.value;
+    let count = len(args);
+    if count == 0 {
+        if op == "argc" { return "int"; }
+        if op == "read" { return "str"; }
+        if op == "collect" { return "void"; }
+    }
+    if count == 1 {
+        let t = typ(f, args[0]);
+        if (op == "print" || op == "write") &&
+           (t == "int" || t == "str" || t == "bool" || t == "float") { return "void"; }
+        if op == "len" && (dynamic(t) || t == "[int]" || t == "str") { return "int"; }
+        if op == "pop" && starts(t, "vec[") { return inner(t); }
+        if op == "read_file" && t == "str" { return "str"; }
+        if (op == "text" || op == "arg") && t == "int" { return "str"; }
+        if op == "ints" && t == "int" { return "[int]"; }
+    }
+    if count == 2 {
+        let a = typ(f, args[0]);
+        let b = typ(f, args[1]);
+        if op == "push" && starts(a, "vec[") && inner(a) == b { return "void"; }
+        if op == "has" && starts(a, "map[") && b == "str" { return "bool"; }
+        if (op == "write_file" || op == "append_file") && a == "str" && b == "str" {
+            return "void";
+        }
+    }
+    if count == 3 && op == "slice" && typ(f, args[0]) == "str" &&
+       typ(f, args[1]) == "int" && typ(f, args[2]) == "int" { return "str"; }
+    reject(f, n, "invalid arguments for " + op);
+    return "void";
+}
+
+fn infer(f: Function, d: Node, args: vec[int]) -> str {
+    let param = d.kids[0].value;
+    let mut i = 0;
+    while i < len(args) {
+        let mut pattern = d.kids[1].kids[i].kids[0].value;
+        let mut actual = typ(f, args[i]);
+        while dynamic(pattern) && starts(actual, slice(pattern, 0, 4)) {
+            pattern = inner(pattern);
+            actual = inner(actual);
+        }
+        if pattern == param { return actual; }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn call(f: Function, n: Node) -> int {
+    let m = f.mod;
+    let args = vec[int]();
+    let mut i = 0;
+    while i < len(n.kids) {
+        push(args, value(f, n.kids[i]));
+        i = i + 1;
+    }
+    if m.bad { return -1; }
+    let name = n.value;
+    if builtin(name) { return produce(f, name, intrinsic(f, n, args), args, ""); }
+    if !has(m.decls, name) { return reject(f, n, "unknown function " + name); }
+    let d = m.decls[name];
+    if d.tag == "enum" { return reject(f, n, "cannot call enum"); }
+    let mut params = d.kids[0].kids;
+    if d.tag == "fn" { params = d.kids[1].kids; }
+    if len(params) != len(args) { return reject(f, n, "wrong argument count"); }
+    if d.tag == "struct" {
+        i = 0;
+        while i < len(args) {
+            require(f, n, args[i], params[i].kids[0].value);
+            i = i + 1;
+        }
+        return produce(f, "record", name, args, "");
+    }
+    let mut key = name;
+    let mut actual = "";
+    if d.kids[0].value != "" {
+        actual = infer(f, d, args);
+        if actual == "" || len(actual) > 256 { return reject(f, n, "cannot infer type"); }
+        key = name + "<" + actual + ">";
+    }
+    let target = enqueue(m, d, key, actual);
+    i = 0;
+    while i < len(args) {
+        require(f, n, args[i], resolve_type(target, params[i].kids[0].value));
+        i = i + 1;
+    }
+    return produce(f, "call", target.result, args, key);
+}
+
+fn binary(f: Function, n: Node) -> int {
+    let op = n.value;
+    let a = value(f, n.kids[0]);
+    let t = typ(f, a);
+    if op == "&&" || op == "||" {
+        require(f, n, a, "bool");
+        let dst = produce(f, "copy", "bool", one(a), "");
+        let mut branch = "br_false";
+        if op == "||" { branch = "br_true"; }
+        let skip = emit(f, branch, -1, one(a), "");
+        let b = value(f, n.kids[1]);
+        require(f, n, b, "bool");
+        emit(f, "copy", dst, one(b), "");
+        skip.data = text(len(f.ops));
+        return dst;
+    }
+    let b = value(f, n.kids[1]);
+    require(f, n, b, t);
+    let args = two(a, b);
+    if op == "+" && t == "str" { return produce(f, "concat", t, args, ""); }
+    if op == "==" || op == "!=" {
+        if t == "str" || t == "bool" || t == "int" || t == "float" ||
+           (has(f.mod.decls, t) && f.mod.decls[t].tag == "enum") {
+            return produce(f, op, "bool", args, "");
+        }
+    } else if t == "int" || (t == "float" && op != "%") {
+        if precedence(op) == 4 { return produce(f, op, "bool", args, ""); }
+        return produce(f, op, t, args, "");
+    }
+    return reject(f, n, "invalid operator " + op);
+}
+
+// Read and write share address calculation. Evaluate the right side last.
+fn access(f: Function, n: Node, store: bool, rhs: Node) -> int {
+    let base = n.kids[0];
+    let decls = f.mod.decls;
+    if n.tag == "member" && base.tag == "name" && has(decls, base.value) &&
+       decls[base.value].tag == "enum" && !store {
+        let items = decls[base.value].kids;
+        let mut i = 0;
+        while i < len(items) {
+            if items[i].value == n.value {
+                return produce(f, "const", base.value, vec[int](), text(i));
+            }
+            i = i + 1;
+        }
+        return reject(f, n, "unknown variant");
+    }
+    let obj = value(f, base);
+    let t = typ(f, obj);
+    let args = one(obj);
+    let mut elem = "int";
+    let mut field = "";
+    let mut op = "load";
+    if store { op = "store"; }
+    if n.tag == "member" {
+        if !has(decls, t) || decls[t].tag != "struct" { return reject(f, n, "expected struct"); }
+        let fields = decls[t].kids[0].kids;
+        let mut i = 0;
+        while i < len(fields) && fields[i].value != n.value { i = i + 1; }
+        if i == len(fields) { return reject(f, n, "unknown field"); }
+        field = text(i);
+        elem = fields[i].kids[0].value;
+        op = "getfield";
+        if store { op = "setfield"; }
+    } else {
+        if dynamic(t) {
+            elem = inner(t);
+        } else if t != "[int]" && (t != "str" || store) {
+            return reject(f, n, "invalid index target");
+        }
+        let idx = value(f, n.kids[1]);
+        let mut key = "int";
+        if starts(t, "map[") { key = "str"; }
+        require(f, n, idx, key);
+        push(args, idx);
+    }
+    if store {
+        let r = value(f, rhs);
+        require(f, n, r, elem);
+        push(args, r);
+        elem = "void";
+    }
+    return produce(f, op, elem, args, field);
+}
+
+fn integer(f: Function, n: Node, negative: bool) -> int {
+    let s = n.value;
+    let mut start = 0;
+    while start + 1 < len(s) && s[start] == 48 { start = start + 1; }
+    let digits = slice(s, start, len(s));
+    let mut limit = "9223372036854775807";
+    if negative { limit = "9223372036854775808"; }
+    if len(digits) == len(limit) {
+        let mut i = 0;
+        while i < len(limit) && digits[i] == limit[i] { i = i + 1; }
+        if i < len(limit) && digits[i] > limit[i] { return reject(f, n, "integer out of range"); }
+    } else if len(digits) > len(limit) {
+        return reject(f, n, "integer out of range");
+    }
+    if negative && digits == limit {
+        return produce(f, "const", "int", vec[int](), "-" + digits);
+    }
+    let a = produce(f, "const", "int", vec[int](), digits);
+    if negative { return produce(f, "neg", "int", one(a), ""); }
+    return a;
+}
+
+fn value(f: Function, n: Node) -> int {
+    if f.mod.bad { return -1; }
+    let k = n.tag;
+    let s = n.value;
+    if k == "name" { return lookup(f, n, false); }
+    if k == "binary" { return binary(f, n); }
+    if k == "member" || k == "index" { return access(f, n, false, n); }
+    if k == "call" {
+        let r = call(f, n);
+        if r < 0 { return reject(f, n, "void function has no value"); }
+        return r;
+    }
+    if k == "unary" {
+        if s == "-" && n.kids[0].tag == "number" { return integer(f, n.kids[0], true); }
+        let r = value(f, n.kids[0]);
+        if s == "!" {
+            require(f, n, r, "bool");
+            return produce(f, "not", "bool", one(r), "");
+        }
+        if typ(f, r) != "float" { require(f, n, r, "int"); }
+        return produce(f, "neg", typ(f, r), one(r), "");
+    }
+    if k == "vec" || k == "map" {
+        let elem = resolve_type(f, s);
+        if !known(f.mod, elem) { return reject(f, n, "unknown element type"); }
+        return produce(f, "container", k + "[" + elem + "]", vec[int](), "");
+    }
+    if k == "number" { return integer(f, n, false); }
+    let mut t = "bool";
+    if k == "string" { t = "str"; }
+    if k == "decimal" { t = "float"; }
+    return produce(f, "const", t, vec[int](), s);
+}
+
+fn lower_statement(f: Function, n: Node, base: int) -> bool {
+    let k = n.tag;
+    let items = n.kids;
+    if k == "let" || k == "mut" {
+        let r = value(f, items[1]);
+        if items[0].value != "" { require(f, n, r, resolve_type(f, items[0].value)); }
+        let dst = bind(f, n, base, typ(f, r), k == "mut");
+        emit(f, "copy", dst, one(r), "");
+    } else if k == "assign" {
+        let target = items[0];
+        if target.tag == "name" {
+            let dst = lookup(f, target, true);
+            let r = value(f, items[1]);
+            require(f, n, r, typ(f, dst));
+            emit(f, "copy", dst, one(r), "");
+        } else {
+            access(f, target, true, items[1]);
+        }
+    } else if k == "expr" {
+        if items[0].tag == "call" { call(f, items[0]); } else { value(f, items[0]); }
+    } else if k == "return" {
+        let args = vec[int]();
+        if len(items) == 1 {
+            let r = value(f, items[0]);
+            require(f, n, r, f.result);
+            push(args, r);
+        } else if f.result != "void" {
+            reject(f, n, "expected a return value");
+        }
+        emit(f, "ret", -1, args, "");
+        return false;
+    } else if k == "if" {
+        let cond = value(f, items[0]);
+        require(f, n, cond, "bool");
+        let skip = emit(f, "br_false", -1, one(cond), "");
+        let left = lower_block(f, items[1], len(f.locals));
+        if left && len(items[2].kids) > 0 {
+            let done = emit(f, "jump", -1, vec[int](), "");
+            skip.data = text(len(f.ops));
+            lower_block(f, items[2], len(f.locals));
+            done.data = text(len(f.ops));
+            return true;
+        }
+        skip.data = text(len(f.ops));
+        let right = lower_block(f, items[2], len(f.locals));
+        return left || right;
+    } else if k == "while" {
+        let loop = Loop(len(f.ops), vec[Op]());
+        push(f.loops, loop);
+        let cond = value(f, items[0]);
+        require(f, n, cond, "bool");
+        push(loop.exits, emit(f, "br_false", -1, one(cond), ""));
+        if lower_block(f, items[1], len(f.locals)) {
+            emit(f, "jump", -1, vec[int](), text(loop.start));
+        }
+        while len(loop.exits) > 0 { pop(loop.exits).data = text(len(f.ops)); }
+        pop(f.loops);
+    } else {
+        if len(f.loops) == 0 { reject(f, n, "outside loop"); return false; }
+        let loop = f.loops[len(f.loops) - 1];
+        if k == "break" {
+            push(loop.exits, emit(f, "jump", -1, vec[int](), ""));
+        } else {
+            emit(f, "jump", -1, vec[int](), text(loop.start));
+        }
+        return false;
+    }
+    return true;
+}
+
+fn lower_block(f: Function, body: Node, base: int) -> bool {
+    let mut live = true;
+    let mut i = 0;
+    while i < len(body.kids) && !f.mod.bad {
+        let n = body.kids[i];
+        if !live { reject(f, n, "unreachable statement"); return false; }
+        live = lower_statement(f, n, base);
+        i = i + 1;
+    }
+    while len(f.locals) > base { pop(f.locals); }
+    return live;
+}
+
+fn lower_function(f: Function) {
+    let d = f.decl;
+    let params = d.kids[1].kids;
+    let mut i = 0;
+    while i < len(params) {
+        let param = params[i];
+        let t = resolve_type(f, param.kids[0].value);
+        if !known(f.mod, t) { reject(f, param, "unknown parameter type"); }
+        bind(f, param, 0, t, false);
+        i = i + 1;
+    }
+    if f.result != "void" && !known(f.mod, f.result) { reject(f, d, "unknown return type"); }
+    if lower_block(f, d.kids[3], 0) {
+        if f.result != "void" { reject(f, d, "not all paths return a value"); }
+        emit(f, "ret", -1, vec[int](), "");
+    }
+}
+
+fn compile(path: str) -> Module {
+    let m = Module(map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
+    load_module(m, normalize_path(path), true);
+    if !m.bad { validate_signatures(m); }
+    if m.bad { return m; }
+    if !has(m.ids, "main") {
+        print("missing entry function 'main'");
+        m.bad = true;
+        return m;
+    }
+    let entry = m.queue[m.ids["main"]];
+    if len(entry.decl.kids[1].kids) != 0 || (entry.result != "void" && entry.result != "int") {
+        reject(entry, entry.decl, "invalid main signature");
+    }
+    let mut i = 0;
+    while i < len(m.queue) && !m.bad {
+        lower_function(m.queue[i]);
+        i = i + 1;
+    }
+    return m;
+}
+
+// Each row ends with the literal or jump target so raw tabs are preserved.
+fn bytecode(m: Module) {
+    let mut i = 0;
+    while i < len(m.queue) {
+        let f = m.queue[i];
+        write("fn\t" + f.name + "\t" + text(len(f.decl.kids[1].kids)) + "\t" + f.result);
+        let mut j = 0;
+        while j < len(f.types) {
+            write("\t" + f.types[j]);
+            j = j + 1;
+        }
+        print("");
+        j = 0;
+        while j < len(f.ops) {
+            let op = f.ops[j];
+            write(op.code + "\t" + text(op.dst) + "\t");
+            let mut k = 0;
+            while k < len(op.args) {
+                if k != 0 { write(","); }
+                write(op.args[k]);
+                k = k + 1;
+            }
+            print("\t" + op.data);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
