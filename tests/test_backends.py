@@ -24,7 +24,7 @@ def invoke(*args, data=b""):
 
 
 class BackendTests(unittest.TestCase):
-    maxDiff = 1200
+    maxDiff = 4096
 
     def setUp(self):
         folder = TemporaryDirectory(prefix="naxos tests ")
