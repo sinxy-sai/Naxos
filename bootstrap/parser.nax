@@ -1,0 +1,8 @@
+import "parse.nax";
+
+fn main() -> int {
+    let root = parse(read());
+    if root.tag == "error" { return 1; }
+    dump(root);
+    return 0;
+}

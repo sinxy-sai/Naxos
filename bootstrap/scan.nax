@@ -1,0 +1,147 @@
+// Tokenize UTF-8 input, retaining byte offsets and original spelling.
+struct Tok { start: int, kind: str, raw: str }
+
+fn digit(c: int) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn name_start(c: int) -> bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn keyword(s: str) -> bool {
+    return s == "extern" || s == "struct" || s == "enum" || s == "vec" || s == "map" || s == "float" ||
+           s == "import" || s == "fn" || s == "let" || s == "mut" || s == "if" ||
+           s == "else" || s == "while" || s == "break" || s == "continue" ||
+           s == "return" || s == "true" || s == "false" || s == "int" ||
+           s == "bool" || s == "str" || s == "void";
+}
+
+fn contains(chars: str, c: int) -> bool {
+    let mut i = 0;
+    while i < len(chars) {
+        if chars[i] == c { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn double_op(s: str) -> bool {
+    return s == "->" || s == "==" || s == "!=" || s == "<=" ||
+           s == ">=" || s == "&&" || s == "||";
+}
+
+// Only compute Unicode columns on failure. Each leading byte counts once.
+fn diagnose(s: str, start: int, reason: str) {
+    let mut i = 0;
+    let mut line = 1;
+    let mut column = 1;
+    while i < start {
+        if s[i] == 10 {
+            line = line + 1;
+            column = 1;
+        } else if s[i] < 128 || s[i] >= 192 {
+            column = column + 1;
+        }
+        i = i + 1;
+    }
+    write(line);
+    write(":");
+    write(column);
+    write(": error: ");
+    print(reason);
+}
+
+fn character(s: str, start: int) -> str {
+    let mut i = start + 1;
+    while i < len(s) && s[i] >= 128 && s[i] < 192 { i = i + 1; }
+    return slice(s, start, i);
+}
+
+fn invalid(s: str, start: int, reason: str) -> vec[Tok] {
+    diagnose(s, start, reason);
+    return vec[Tok]();
+}
+
+fn scan(s: str) -> vec[Tok] {
+    let tokens = vec[Tok]();
+    let n = len(s);
+    let mut i = 0;
+    while i < n {
+        let start = i;
+        let c = s[i];
+        i = i + 1;
+        if contains(" \n\r\t", c) || c == 11 || c == 12 { continue; }
+
+        if c == 47 && i < n && s[i] == 47 {
+            while i < n && s[i] != 10 { i = i + 1; }
+            continue;
+        }
+        if c == 47 && i < n && s[i] == 42 {
+            i = i + 1;
+            let mut depth = 1;
+            while i + 1 < n && depth > 0 {
+                let pair = slice(s, i, i + 2);
+                if pair == "/*" {
+                    depth = depth + 1;
+                    i = i + 2;
+                } else if pair == "*/" {
+                    depth = depth - 1;
+                    i = i + 2;
+                } else {
+                    i = i + 1;
+                }
+            }
+            if depth > 0 { return invalid(s, start, "unterminated block comment"); }
+            continue;
+        }
+        if name_start(c) {
+            while i < n && (name_start(s[i]) || digit(s[i])) { i = i + 1; }
+            let word = slice(s, start, i);
+            if keyword(word) {
+                push(tokens, Tok(start, word, word));
+            } else {
+                push(tokens, Tok(start, "name", word));
+            }
+            continue;
+        }
+        if digit(c) {
+            while i < n && digit(s[i]) { i = i + 1; }
+            if i + 1 < n && s[i] == 46 && digit(s[i + 1]) {
+                i = i + 1;
+                while i < n && digit(s[i]) { i = i + 1; }
+                push(tokens, Tok(start, "decimal", slice(s, start, i)));
+            } else {
+                push(tokens, Tok(start, "number", slice(s, start, i)));
+            }
+            continue;
+        }
+        if c == 34 {
+            let mut bad = -1;
+            while i < n && s[i] != 34 && s[i] != 10 {
+                if s[i] == 92 {
+                    i = i + 1;
+                    if i == n || s[i] == 10 { break; }
+                    if bad < 0 && !contains("nrt0", s[i]) && s[i] != 92 && s[i] != 34 { bad = i; }
+                }
+                i = i + 1;
+            }
+            if i == n || s[i] != 34 { return invalid(s, start, "unterminated string"); }
+            if bad >= 0 {
+                return invalid(s, start, "unknown escape sequence '\\" + character(s, bad) + "'");
+            }
+            i = i + 1;
+            push(tokens, Tok(start, "string", slice(s, start, i)));
+            continue;
+        }
+        if i < n && double_op(slice(s, start, i + 1)) {
+            i = i + 1;
+        } else if !contains("+-*/%!=<>(){}[],.:;", c) {
+            return invalid(s, start, "unexpected character '" + character(s, start) + "'");
+        }
+        let op = slice(s, start, i);
+        push(tokens, Tok(start, op, op));
+    }
+    push(tokens, Tok(n, "eof", ""));
+    return tokens;
+}
