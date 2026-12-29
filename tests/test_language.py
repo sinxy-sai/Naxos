@@ -101,6 +101,16 @@ class FrontendTests(unittest.TestCase):
         compile_project(project)
         self.assertEqual([e.token.text for e in project.errors], [";", "foo", "x"])
 
+    def test_lock_is_relocatable(self):
+        def snapshot(base):
+            entry, dep = base / "main.nax", base / "lib.nax"
+            sources = {str(entry): "fn main() {}", str(dep): "fn foo() {}"}
+            return packages.snapshot(entry, sources, {str(entry): {"lib.nax": dep}})
+
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            self.assertEqual(snapshot(base / "first"), snapshot(base / "second"))
+
     def test_local_dependency(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()

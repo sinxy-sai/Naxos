@@ -1,8 +1,11 @@
 """Local, path-based package dependencies. No downloads or install scripts."""
 
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 
 MANIFEST = "naxos.json"
 
@@ -61,3 +64,46 @@ def resolve(parent: Path, spec: str) -> Path:
                 raise ValueError(f"invalid package path '{spec}'")
             return path
     raise ValueError(f"no {MANIFEST} for '{spec}'")
+
+
+def snapshot(entry: Path, sources: dict[str, str], imports: dict[str, dict[str, Path]]) -> dict:
+    """Record exactly what the compiler read, without reopening mutable files."""
+    base = entry.resolve().parent
+
+    def relative(file: Path) -> str:
+        return Path(os.path.relpath(file, base)).as_posix()
+
+    # The entry point can change freely as long as its imports are unchanged.
+    modules = {}
+    for path, source in sources.items():
+        name = relative(Path(path).resolve())
+        item = {"imports": {spec: relative(child) for spec, child in imports.get(path, {}).items()}}
+        if path != str(entry):
+            item["sha256"] = sha256(source.encode("utf-8")).hexdigest()
+        modules[name] = item
+    return {"format": 1, "modules": modules}
+
+
+def write_lock(path: Path, data: dict):
+    payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    f = NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
+            f.write(payload.encode("utf-8"))
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def verify_lock(path: Path, current: dict):
+    try:
+        saved = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read dependency lock {path}: {exc}") from exc
+    if not isinstance(saved, dict) or saved.get("format") != 1 or not isinstance(saved.get("modules"), dict):
+        raise ValueError(f"invalid dependency lock: {path}")
+    expected, actual = saved["modules"], current["modules"]
+    for name in sorted(expected.keys() | actual.keys()):
+        if name not in expected or name not in actual or expected[name] != actual[name]:
+            raise ValueError(f"dependency lock mismatch for {name!r} in {path}")

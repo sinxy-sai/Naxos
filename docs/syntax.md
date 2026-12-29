@@ -244,6 +244,14 @@ python -m naxos pkg list
 
 此时 `naxos.json` 保存 `{"dependencies":{"math":"../math"}}`，可以写 `import "@math/primes.nax";`。从导入文件所在目录逐级向上查找最近的清单。包目录相对清单解析，包内路径必须落在包目录中。用 `python -m naxos pkg remove math` 移除登记，保留目录。没有联网下载、安装脚本或版本解析。
 
+### 锁定依赖
+
+在项目目录执行 `python -m naxos pkg lock app.nax`，检查通过后生成或更新入口旁的 `app.nax.lock`。将它提交到版本库。可用 `python -m naxos run app.nax --locked` 复核后执行。`check`、`emit` 和 `build` 也接受 `--locked`。缺少锁文件、解析到不同文件或导入源码发生变化时命令失败，不自动更新锁文件。
+
+锁文件保存相对入口目录的导入关系、直接和间接依赖的源码 SHA-256。摘要按编译器实际读取的 UTF-8 文本计算，忽略开头的 BOM 和平台换行差异。入口正文可以修改。它不下载依赖，也不锁定外部 C 库、工具链或未导入的文件。跨盘符的 Windows 项目无法生成相对路径锁文件。
+
+### 诊断和构建
+
 `check` 遇到语法错误从下一个顶层声明恢复，每个函数可报告一个语义错误。词法错误会停止解析当前文件。`emit -g` 提供带源码位置的字节码清单或 LLVM 行表，`build -g` 将行表编入程序。可用 `build --incremental` 在输出旁生成 `.nax-build` 指纹。源码、导入图、编译器、选项和产物一致时跳过 LLVM 与链接。它仍会做前端检查，发生变化时整程序重建。更新系统链接器或库后请省略该选项重建。
 
 ## 11. 开发版类型扩展
