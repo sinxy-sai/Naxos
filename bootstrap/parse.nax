@@ -1,0 +1,283 @@
+// Recursive descent with precedence climbing. Nodes retain the token used
+// for diagnostics, separate from the normalized payload.
+import "scan.nax";
+
+struct Cursor { src: str, tokens: vec[Tok], pos: int, bad: bool }
+struct Node { tag: str, value: str, tok: Tok, kids: vec[Node] }
+
+fn node(t: Tok, tag: str, value: str) -> Node {
+    return Node(tag, value, t, vec[Node]());
+}
+
+fn child(n: Node, item: Node) -> Node {
+    push(n.kids, item);
+    return n;
+}
+
+fn peek(p: Cursor) -> Tok { return p.tokens[p.pos]; }
+
+fn parse_error(p: Cursor, t: Tok, message: str) {
+    if !p.bad {
+        diagnose(p.src, t.start, message);
+        p.bad = true;
+        p.pos = len(p.tokens) - 1;
+    }
+}
+
+fn take(p: Cursor) -> Tok {
+    let t = peek(p);
+    if t.kind != "eof" { p.pos = p.pos + 1; }
+    return t;
+}
+
+fn accept(p: Cursor, kind: str) -> bool {
+    if peek(p).kind != kind { return false; }
+    take(p);
+    return true;
+}
+
+fn need(p: Cursor, kind: str) -> Tok {
+    let t = peek(p);
+    if !accept(p, kind) {
+        let mut want = "'" + kind + "'";
+        if kind == "name" { want = "an identifier"; }
+        let mut got = "'" + t.raw + "'";
+        if t.kind == "eof" { got = "end of file"; }
+        parse_error(p, t, "expected " + want + ", found " + got);
+    }
+    return t;
+}
+
+fn parse_type(p: Cursor) -> str {
+    let t = take(p);
+    let k = t.kind;
+    if k == "[" {
+        need(p, "int");
+        need(p, "]");
+        return "[int]";
+    }
+    if k == "vec" || k == "map" {
+        need(p, "[");
+        let inner = parse_type(p);
+        need(p, "]");
+        return k + "[" + inner + "]";
+    }
+    if k == "name" || k == "int" || k == "str" || k == "bool" || k == "float" {
+        return t.raw;
+    }
+    parse_error(p, t, "expected a type");
+    return "";
+}
+
+fn precedence(op: str) -> int {
+    if op == "||" { return 1; }
+    if op == "&&" { return 2; }
+    if op == "==" || op == "!=" { return 3; }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" { return 4; }
+    if op == "+" || op == "-" { return 5; }
+    if op == "*" || op == "/" || op == "%" { return 6; }
+    return 0;
+}
+
+fn prefix(p: Cursor) -> Node {
+    let t = take(p);
+    let k = t.kind;
+    if k == "-" || k == "!" { return child(node(t, "unary", k), prefix(p)); }
+    let mut e = node(t, k, t.raw);
+    if k == "(" {
+        e = expression(p, 1);
+        need(p, ")");
+    } else if k == "name" {
+        if accept(p, "(") {
+            e.tag = "call";
+            if peek(p).kind != ")" {
+                while true {
+                    child(e, expression(p, 1));
+                    if !accept(p, ",") { break; }
+                }
+            }
+            need(p, ")");
+        }
+    } else if k == "vec" || k == "map" {
+        need(p, "[");
+        e.value = parse_type(p);
+        need(p, "]");
+        need(p, "(");
+        need(p, ")");
+    } else if k != "number" && k != "decimal" && k != "string" && k != "true" && k != "false" {
+        parse_error(p, t, "expected an expression");
+    }
+    while true {
+        let op = peek(p);
+        if accept(p, "[") {
+            e = child(child(node(op, "index", ""), e), expression(p, 1));
+            need(p, "]");
+        } else if accept(p, ".") {
+            let field = need(p, "name");
+            e = child(node(field, "member", field.raw), e);
+        } else {
+            break;
+        }
+    }
+    return e;
+}
+
+fn expression(p: Cursor, minimum: int) -> Node {
+    let mut left = prefix(p);
+    while precedence(peek(p).kind) >= minimum {
+        let op = take(p);
+        let right = expression(p, precedence(op.kind) + 1);
+        left = child(child(node(op, "binary", op.kind), left), right);
+    }
+    return left;
+}
+
+fn block(p: Cursor) -> Node {
+    let body = node(need(p, "{"), "block", "");
+    while peek(p).kind != "}" && peek(p).kind != "eof" {
+        child(body, statement(p));
+    }
+    need(p, "}");
+    return body;
+}
+
+fn statement(p: Cursor) -> Node {
+    let t = peek(p);
+    let mut stmt = node(t, t.kind, "");
+    if accept(p, "while") || accept(p, "if") {
+        child(stmt, expression(p, 1));
+        child(stmt, block(p));
+        if t.kind == "if" {
+            let mut other = node(t, "block", "");
+            if accept(p, "else") {
+                if peek(p).kind == "if" {
+                    child(other, statement(p));
+                } else {
+                    other = block(p);
+                }
+            }
+            child(stmt, other);
+        }
+        return stmt;
+    }
+    if accept(p, "let") {
+        let mut kind = "let";
+        if accept(p, "mut") { kind = "mut"; }
+        let name = need(p, "name");
+        stmt = node(name, kind, name.raw);
+        let mut typ = "";
+        if accept(p, ":") { typ = parse_type(p); }
+        child(stmt, node(name, "type", typ));
+        child(stmt, expression_after_equal(p));
+    } else if accept(p, "return") {
+        if peek(p).kind != ";" { child(stmt, expression(p, 1)); }
+    } else if !accept(p, "break") && !accept(p, "continue") {
+        let e = expression(p, 1);
+        if accept(p, "=") {
+            if e.tag != "name" && e.tag != "index" && e.tag != "member" {
+                parse_error(p, t, "invalid assignment target");
+            }
+            stmt = child(child(node(t, "assign", ""), e), expression(p, 1));
+        } else {
+            if e.tag != "call" && e.tag != "vec" && e.tag != "map" {
+                parse_error(p, t, "expected a function call or assignment");
+            }
+            stmt = child(node(t, "expr", ""), e);
+        }
+    }
+    need(p, ";");
+    return stmt;
+}
+
+fn expression_after_equal(p: Cursor) -> Node {
+    need(p, "=");
+    return expression(p, 1);
+}
+
+fn params(p: Cursor, end: str) -> Node {
+    let list = node(peek(p), "params", "");
+    if peek(p).kind != end {
+        while true {
+            let name = need(p, "name");
+            need(p, ":");
+            child(list, child(node(name, "param", name.raw), node(name, "type", parse_type(p))));
+            if !accept(p, ",") { break; }
+        }
+    }
+    need(p, end);
+    return list;
+}
+
+fn declaration(p: Cursor) -> Node {
+    if accept(p, "import") {
+        let path = need(p, "string");
+        need(p, ";");
+        return node(path, "import", path.raw);
+    }
+    if accept(p, "struct") {
+        let name = need(p, "name");
+        need(p, "{");
+        return child(node(name, "struct", name.raw), params(p, "}"));
+    }
+    if accept(p, "enum") {
+        let name = need(p, "name");
+        let e = node(name, "enum", name.raw);
+        need(p, "{");
+        while true {
+            let variant = need(p, "name");
+            child(e, node(variant, "variant", variant.raw));
+            if !accept(p, ",") { break; }
+        }
+        need(p, "}");
+        return e;
+    }
+    let external = accept(p, "extern");
+    need(p, "fn");
+    let name = need(p, "name");
+    let f = node(name, "fn", name.raw);
+    let mut generic = "";
+    if accept(p, "<") {
+        generic = need(p, "name").raw;
+        need(p, ">");
+    }
+    child(f, node(name, "generic", generic));
+    need(p, "(");
+    child(f, params(p, ")"));
+    let mut result = "void";
+    if accept(p, "->") && !accept(p, "void") { result = parse_type(p); }
+    child(f, node(name, "type", result));
+    if external {
+        f.tag = "extern";
+        need(p, ";");
+    } else {
+        child(f, block(p));
+    }
+    return f;
+}
+
+fn parse(s: str) -> Node {
+    let tokens = scan(s);
+    let root = node(Tok(0, "", ""), "program", "");
+    if len(tokens) == 0 {
+        root.tag = "error";
+        return root;
+    }
+    let p = Cursor(s, tokens, 0, false);
+    while peek(p).kind != "eof" { child(root, declaration(p)); }
+    if p.bad { root.tag = "error"; }
+    return root;
+}
+
+// Preorder rows carry arity, so even empty blocks are unambiguous.
+fn dump(n: Node) {
+    write(n.tag);
+    write("\t");
+    write(len(n.kids));
+    write("\t");
+    print(n.value);
+    let mut i = 0;
+    while i < len(n.kids) {
+        dump(n.kids[i]);
+        i = i + 1;
+    }
+}

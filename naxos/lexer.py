@@ -71,7 +71,10 @@ def lex(source: str, path: str = "") -> list[Token]:
         elif kind not in ("space", "comment"):
             if kind == "op" or (kind == "name" and text in KEYWORDS):
                 kind = text
-            tokens.append(Token(kind, text, line, col, path))
+            token = Token(kind, text, line, col, path)
+            if kind == "string" and "\\" in text:
+                string_value(token)
+            tokens.append(token)
         offset += len(text)
         if "\n" in text:
             line += text.count("\n")

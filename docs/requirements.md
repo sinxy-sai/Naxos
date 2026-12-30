@@ -117,3 +117,16 @@
 | 5. 验证完整自举 | Python 版编译器编译 Naxos 版编译器得到第一代。第一代重新编译同一份源码得到第二代，再重复得到第三代 | 第二代与第三代均通过一致性测试，规范化 IR 相同，构建链不再需要 Python 前端 |
 
 后续版本增加语法或修改语义时，同步更新 [语法文档](syntax.md)、需求编号对应的验收记录和三模式测试。
+
+## 开发版自举前端
+
+R08 采用 [scan.nax](../bootstrap/scan.nax) 生成词法单元，保留原始字节偏移。[parse.nax](../bootstrap/parse.nax) 生成带词法位置的节点树，按优先级解析表达式，在首个错误处停止。两个命令从标准输入读取无 BOM 的 UTF-8 文本，使用 LF 换行。
+
+```sh
+python -m naxos run bootstrap/lexer.nax < bootstrap/scan.nax
+python -m naxos run bootstrap/parser.nax < examples/types.nax
+```
+
+词法输出为偏移、种类、原文。语法输出为前序遍历，每行包含节点标签、子节点个数、值（保留字面量拼写）。字段用制表符分隔。诊断写到标准输出，格式为 `行:列: error: 原因`，退出码为 1。位置从 1 计数，列按 Unicode 码点。此阶段不检查入口或解析导入。
+
+`test_bootstrap_parser` 对所有示例及自举文件比较 Python 与 Naxos 的规范化语法树。`test_bootstrap_errors` 对照非法转义、Unicode、未闭合注释与字符串和缺失分号。源码解码、极端字面量与资源边界仍受各实现限制。

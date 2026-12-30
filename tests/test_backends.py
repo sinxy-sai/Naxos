@@ -7,7 +7,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from naxos.lexer import lex
+from naxos.lexer import Diagnostic, lex
+from naxos.parser import Parser
+from tests.trees import tree
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("vm", "jit", "aot")
@@ -256,6 +258,8 @@ class BackendTests(unittest.TestCase):
 
     def test_bootstrap_lexer_on_itself(self):
         source = (ROOT / "bootstrap" / "lexer.nax").read_text("utf-8")
+        source += (ROOT / "bootstrap" / "scan.nax").read_text("utf-8")
+        source += '/* 注释 /* 内部 */ */ "你好\\n\\t\\\\\\"" // EOF'
         data = source.encode()
         starts = [0]
         for line in source.splitlines(keepends=True):
@@ -266,7 +270,30 @@ class BackendTests(unittest.TestCase):
             prefix = lines[token.line - 1][:token.column - 1]
             offset = starts[token.line - 1] + len(prefix.encode())
             rows.append(f"{offset}\t{token.kind}\t{token.text}\n".encode())
-        self.compare(source, b"".join(rows), data=data)
+        self.bootstrap("lexer", data, b"".join(rows))
+
+    def bootstrap(self, name, data, expected, status=0):
+        for mode in MODES:
+            with self.subTest(mode=mode, program=name):
+                result = invoke("run", ROOT / "bootstrap" / f"{name}.nax", "--mode", mode, data=data)
+                self.assertEqual(result, (status, expected, b""))
+
+    def test_bootstrap_parser(self):
+        paths = sorted((ROOT / "examples").glob("*.nax")) + sorted((ROOT / "bootstrap").glob("*.nax"))
+        source = "\n".join(path.read_text("utf-8") for path in paths)
+        source += "\nextern fn ffi_test(x: float) -> int;"
+        self.bootstrap("parser", source.encode(), tree(source))
+
+    def test_bootstrap_errors(self):
+        cases = [('lexer', '/* 中文 */\n  /* 三 */ "\\q"'),
+                 ('lexer', '/* 😀 */ 假'), ('lexer', '/* a /* b */'), ('lexer', '"a\\'),
+                 ('parser', 'fn f() { print(1) }')]
+        for name, source in cases:
+            with self.subTest(source=source), self.assertRaises(Diagnostic) as caught:
+                Parser(source).parse()
+            error = caught.exception
+            want = f"{error.token.line}:{error.token.column}: error: {error.message}\n"
+            self.bootstrap(name, source.encode(), want.encode(), status=1)
 
     def test_import_graph(self):
         lib = self.tmp / "lib.nax"
