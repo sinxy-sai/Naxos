@@ -96,3 +96,8 @@ class Function(Node):
     params: list[tuple[Token, str]]
     result: str
     body: list[Stmt]
+
+
+@dataclass
+class Import(Node):
+    path: str

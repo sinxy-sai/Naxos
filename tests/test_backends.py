@@ -180,6 +180,42 @@ class BackendTests(unittest.TestCase):
             rows.append(f"{offset}\t{token.kind}\t{token.text}\n".encode())
         self.compare(source, b"".join(rows), data=data)
 
+    def test_import_graph(self):
+        lib = self.tmp / "lib.nax"
+        lib.write_text('fn value() -> int { return 42; }', "utf-8")
+        (self.tmp / "naxos.json").write_text('{"dependencies":{"util":"."}}')
+        (self.tmp / "wrapper.nax").write_text('import "lib.nax"; fn call() { print(value()); }')
+        src = 'import "wrapper.nax"; import "@util/lib.nax"; fn main() { call(); }'
+        self.compare(src, b"42\n")
+        lib.write_text('fn value() -> int { return 1 / 0; }')
+        self.compare(src, b"", status=70,
+                     stderr=f"{lib.resolve()}:1:30: runtime error: division by zero\n".encode())
+        for source, error in [('import "case.nax";', b"cyclic import"),
+                              ('import "missing.nax";', b"cannot import"),
+                              ('fn main() {}', b"entry file"),
+                              ('fn value() -> int { return x; }', b"unknown variable")]:
+            lib.write_text(source)
+            status, out, err = invoke("check", self.src)
+            self.assertEqual((status, out), (1, b""))
+            self.assertIn(b"lib.nax:1:", err)
+            self.assertIn(error, err)
+
+    def test_debug_and_incremental(self):
+        self.src.write_text('import "foo.nax"; fn main() { foo(); }')
+        lib = self.tmp / "foo.nax"
+        lib.write_text("fn foo() { print(3); }")
+        status, out, err = invoke("emit", self.src, "--kind", "llvm", "-g", "-O0")
+        self.assertEqual((status, err), (0, b""))
+        self.assertIn(b"!DILocation", out)
+        self.assertIn(b"foo.nax", out)
+        exe = self.tmp / ("inc.exe" if os.name == "nt" else "inc")
+        args = ("build", self.src, "-o", exe, "--incremental", "-g")
+        self.assertEqual(invoke(*args)[0], 0)
+        self.assertIn(b"up to date", invoke(*args)[1])
+        lib.write_text("fn foo() { print(4); }")
+        self.assertNotIn(b"up to date", invoke(*args)[1])
+        self.assertEqual(subprocess.check_output([exe]), b"4\n")
+
     def test_standalone_build(self):
         self.src.write_text("fn main() -> int { print(7); return 23; }", "utf-8")
         exe = self.tmp / "output" / ("demo.exe" if os.name == "nt" else "demo")

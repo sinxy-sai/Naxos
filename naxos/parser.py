@@ -11,8 +11,8 @@ PRECEDENCE = {
 
 
 class Parser:
-    def __init__(self, source: str):
-        self.tokens = lex(source)
+    def __init__(self, source: str, path: str = ""):
+        self.tokens = lex(source, path)
         self.pos = 0
 
     @property
@@ -37,28 +37,42 @@ class Parser:
             raise Diagnostic(self.token, f"expected {expected}, found {actual}")
         return self.take()
 
-    def parse(self) -> list[ast.Function]:
-        functions = []
+    def parse(self, errors: list[Diagnostic] | None = None) -> list[ast.Import | ast.Function]:
+        items = []
         while self.token.kind != "eof":
-            self.expect("fn")
-            name = self.expect("name")
-            self.expect("(")
-            params = []
-            if self.token.kind != ")":
-                while True:
-                    param = self.expect("name")
-                    self.expect(":")
-                    params.append((param, self.value_type()))
-                    if not self.accept(","):
-                        break
-            self.expect(")")
-            result = "void"
-            if self.accept("->") and not self.accept("void"):
-                result = self.value_type()
-            functions.append(ast.Function(name, params, result, self.block()))
-        if not functions:
-            raise Diagnostic(self.token, "missing entry function 'main'")
-        return functions
+            try:
+                if self.accept("import"):
+                    token = self.expect("string")
+                    self.expect(";")
+                    items.append(ast.Import(token, string_value(token).decode()))
+                else:
+                    items.append(self.function())
+            except Diagnostic as exc:
+                if errors is None:
+                    raise
+                errors.append(exc)
+                # Only resume where a fresh top-level declaration can start.
+                while self.token.kind not in ("fn", "import", "eof"):
+                    self.take()
+        return items
+
+    def function(self) -> ast.Function:
+        self.expect("fn")
+        name = self.expect("name")
+        self.expect("(")
+        params = []
+        if self.token.kind != ")":
+            while True:
+                param = self.expect("name")
+                self.expect(":")
+                params.append((param, self.value_type()))
+                if not self.accept(","):
+                    break
+        self.expect(")")
+        result = "void"
+        if self.accept("->") and not self.accept("void"):
+            result = self.value_type()
+        return ast.Function(name, params, result, self.block())
 
     def value_type(self) -> str:
         if self.token.kind in ("int", "bool", "str"):

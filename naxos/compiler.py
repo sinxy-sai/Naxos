@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from . import ast
 from .bytecode import Function, Instruction, Program
 from .lexer import Diagnostic, Token
-from .parser import Parser
+from .project import Project
 
 # Each parameter position lists its accepted types.
 BUILTINS = {
@@ -32,19 +32,32 @@ class Loop:
 
 
 def compile_source(source: str, path: str = "<input>") -> Program:
+    project = Project(path)
+    project.load(source, path, imports=False)
+    return compile_project(project)
+
+
+def compile_project(project: Project) -> Program:
     declarations = {}
-    for fn in Parser(source).parse():
+    for fn in project.functions:
         name = fn.token.text
         if name in declarations or name in BUILTINS:
-            raise Diagnostic(fn.token, f"function '{name}' already defined")
+            project.report(Diagnostic(fn.token, f"function '{name}' already defined"))
+            continue
         declarations[name] = fn
-    if "main" not in declarations:
-        raise Diagnostic(next(iter(declarations.values())).token, "missing entry function 'main'")
-    main = declarations["main"]
-    if main.params or main.result not in ("void", "int"):
-        raise Diagnostic(main.token, "main must have no parameters and return void or int")
-    functions = {name: Lowerer(declarations, fn).compile() for name, fn in declarations.items()}
-    return Program(path, functions)
+    main = declarations.get("main")
+    if not main:
+        if not project.errors:
+            project.report(Diagnostic(project.location(), "missing entry function 'main'"))
+    elif main.params or main.result not in ("void", "int"):
+        project.report(Diagnostic(main.token, "main must have no parameters and return void or int"))
+    functions = {}
+    for name, fn in declarations.items():
+        try:
+            functions[name] = Lowerer(declarations, fn).compile()
+        except Diagnostic as exc:
+            project.report(exc)
+    return Program(project.path, functions)
 
 
 class Lowerer:
@@ -64,7 +77,7 @@ class Lowerer:
             if self.fn.result != "void":
                 raise Diagnostic(self.fn.token, f"not all paths return {self.fn.result}")
             self.emit(self.fn.token, "ret")
-        return Function(self.fn.token.text, len(self.fn.params), self.fn.result, self.types, self.code)
+        return Function(self.fn.token.text, len(self.fn.params), self.fn.result, self.types, self.code, self.fn.token)
 
     def register(self, typ: str) -> int:
         self.types.append(typ)

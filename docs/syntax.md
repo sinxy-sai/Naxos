@@ -1,4 +1,4 @@
-# Naxos 0.1 语法文档
+# Naxos 语法文档（开发版）
 
 本手册描述 [当前编译器](../naxos/compiler.py) 接受的语言。每段标记为 `naxos` 的完整程序都可以单独保存为 `.nax` 文件。运行方法见 [快速开始](../README.md)。
 
@@ -21,7 +21,7 @@ fn sum_to(n: int) -> int {
 }
 ```
 
-程序输出 `sum = 45`。文件顶层只允许函数定义。函数可以先调用后定义，也可以递归或相互调用。
+程序输出 `sum = 45`。文件顶层允许函数定义和导入。函数可以先调用后定义，也可以递归或相互调用。
 
 入口是无参数的 `main`。省略返回类型等价于 `-> void`，此时正常退出码为 0。`fn main() -> int` 使用返回值的低 8 位作为退出码，例如 `return -1;` 对应 255。
 
@@ -32,7 +32,7 @@ fn sum_to(n: int) -> int {
 - `//` 注释到行末。`/* ... */` 可以嵌套。
 - 整数字面量为十进制数字序列，前导零不改变进制。负号是前缀运算符。`-9223372036854775808` 可以直接书写。
 - 字符串用双引号包围，不能跨行。支持中文等 UTF-8 文本。没有独立的字符字面量或字符串插值。
-- 关键字为 `fn`、`let`、`mut`、`if`、`else`、`while`、`break`、`continue`、`return`、`true`、`false`、`int`、`bool`、`str`、`void`。
+- 关键字为 `import`、 `fn`、`let`、`mut`、`if`、`else`、`while`、`break`、`continue`、`return`、`true`、`false`、`int`、`bool`、`str`、`void`。
 
 | 字符串转义 | 含义 |
 | --- | --- |
@@ -191,7 +191,7 @@ fn main() {
 使用 EBNF，`[ ... ]` 表示可选，`{ ... }` 表示零次或多次，双引号内为源程序中的字面符号。`ident`、`number`、`string` 的词法规则见第 2 节。
 
 ```ebnf
-program   = function, { function } ;
+program   = { function | "import", string, ";" } ;
 function  = "fn", ident, "(", [ param, { ",", param } ], ")",
             [ "->", (type | "void") ], block ;
 param     = ident, ":", type ;
@@ -221,3 +221,19 @@ primary   = number | string | "true" | "false" | "(", expr, ")"
 编译错误会给出文件、行、列和出错行。行列均从 1 开始，列按源码字符计数。运行时错误写到标准错误流，退出码为 70。运行时只报告首个错误，并停止后续执行。
 
 默认的实现上限为 256 层函数调用、每次 `read()` 8 MiB 输入，以及每次运行累计 64 MiB 的动态分配预算。具体计费与已知限制见 [功能需求与实现记录](requirements.md#运行边界)。
+
+## 10. 多文件与本地包
+
+在文件顶层写 `import "lib/math.nax";`。路径相对当前文件，允许嵌套导入。所有文件共享一个函数名空间，加载时按解析符号链接后的完整路径去重。循环导入、同名定义和在依赖中定义 `main` 都会报错。整个项目只有入口文件需要 `main`。内存接口 `compile_source` 不访问文件系统。
+
+在项目目录中运行以下命令，将已有的本地目录登记为依赖。
+
+```sh
+python -m naxos pkg init
+python -m naxos pkg add math ../math
+python -m naxos pkg list
+```
+
+此时 `naxos.json` 保存 `{"dependencies":{"math":"../math"}}`，可以写 `import "@math/primes.nax";`。从导入文件所在目录逐级向上查找最近的清单。包目录相对清单解析，包内路径必须落在包目录中。用 `python -m naxos pkg remove math` 移除登记，保留目录。没有联网下载、安装脚本或版本解析。
+
+`check` 遇到语法错误从下一个顶层声明恢复，每个函数可报告一个语义错误。词法错误会停止解析当前文件。`emit -g` 提供带源码位置的字节码清单或 LLVM 行表，`build -g` 将行表编入程序。可用 `build --incremental` 在输出旁生成 `.nax-build` 指纹。源码、导入图、编译器、选项和产物一致时跳过 LLVM 与链接。它仍会做前端检查，发生变化时整程序重建。更新系统链接器或库后请省略该选项重建。

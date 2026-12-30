@@ -39,6 +39,7 @@ class Function:
     result: str
     types: list[str]
     code: list[Instruction]
+    token: Token
 
 
 @dataclass
@@ -46,15 +47,17 @@ class Program:
     path: str
     functions: dict[str, Function]
 
-    def listing(self) -> str:
+    def listing(self, debug=False) -> str:
         lines = []
         for fn in self.functions.values():
             params = ", ".join(fn.types[:fn.arity])
             lines.append(f"fn {fn.name}({params}) -> {fn.result}")
             for pc, inst in enumerate(fn.code):
-                lines.append(f"  {pc:04}  {inst}")
+                t = inst.token
+                where = f"  ; {t.path or self.path}:{t.line}:{t.column}" if debug else ""
+                lines.append(f"  {pc:04}  {inst}{where}")
             lines.append("")
         return "\n".join(lines)
 
     def error(self, token: Token, reason: str) -> str:
-        return f"{self.path}:{token.line}:{token.column}: runtime error: {reason}"
+        return f"{token.path or self.path}:{token.line}:{token.column}: runtime error: {reason}"

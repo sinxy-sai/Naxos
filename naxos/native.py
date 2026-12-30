@@ -23,7 +23,7 @@ def linker() -> str:
 
 
 class NativeCode:
-    def __init__(self, program: Program, opt: int = 2):
+    def __init__(self, program: Program, opt: int = 2, debug=False):
         if ctypes.sizeof(ctypes.c_void_p) != 8:
             raise RuntimeError("the native runtime requires a 64-bit host")
         llvm.initialize_native_target()
@@ -31,7 +31,7 @@ class NativeCode:
         triple = llvm.get_process_triple()
         target = llvm.Target.from_triple(triple)
         self.machine = target.create_target_machine(opt=opt, reloc="pic", codemodel="small")
-        self.module = Module(program, triple, str(self.machine.target_data)).linked()
+        self.module = Module(program, triple, str(self.machine.target_data), debug).linked()
         with (
             llvm.create_pipeline_tuning_options(speed_level=opt) as tuning,
             llvm.create_pass_builder(self.machine, tuning) as builder,

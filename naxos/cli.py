@@ -8,7 +8,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import __version__
-from .compiler import compile_source
+from .compiler import compile_project
+from .project import Project
+from . import packages, incremental
 from .lexer import Diagnostic
 from .vm import execute
 
@@ -19,10 +21,19 @@ def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="naxos", description="Naxos language tools")
     parser.add_argument("--version", action="version", version=f"Naxos {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    pkg = commands.add_parser("pkg", help="manage local dependencies in naxos.json")
+    actions = pkg.add_subparsers(dest="action", required=True)
+    actions.add_parser("init")
+    actions.add_parser("list")
+    actions.add_parser("remove").add_argument("name")
+    add = actions.add_parser("add")
+    add.add_argument("name")
+    add.add_argument("folder")
     check = commands.add_parser("check", help="check syntax and types without executing")
     run = commands.add_parser("run", help="execute a program")
     run.add_argument("--mode", choices=("vm", "jit", "aot"), default="vm")
     build = commands.add_parser("build", help="link a native executable (AOT)")
+    build.add_argument("--incremental", action="store_true", help="reuse unchanged executable")
     emit = commands.add_parser("emit", help="inspect bytecode or LLVM output")
     emit.add_argument("--kind", choices=("bytecode", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit):
@@ -30,29 +41,37 @@ def arguments() -> argparse.ArgumentParser:
     for cmd in (run, build, emit):
         cmd.add_argument("-O", type=int, choices=range(4), default=2, help="LLVM optimization level (default 2)")
     for cmd in (build, emit):
+        cmd.add_argument("-g", "--debug", action="store_true", help="include source locations")
         cmd.add_argument("-o", "--output", type=Path, help="output file")
     return parser
 
 
-def native(program, opt):
+def native(program, opt, debug=False):
     try:
         from .native import NativeCode
     except ImportError as exc:
         raise RuntimeError(
             f'cannot load llvmlite ({exc}). Run python -m pip install "llvmlite>=0.47,<0.48"'
         ) from exc
-    return NativeCode(program, opt)
+    return NativeCode(program, opt, debug)
 
 
 def dispatch(args) -> int:
+    if args.command == "pkg":
+        packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None))
+        return 0
     path = args.source
     if path.suffix != ".nax":
         raise ValueError("source file must have the .nax extension")
-    source = path.read_text(encoding="utf-8-sig")
+    project = Project(str(path), recover=args.command == "check")
     try:
-        program = compile_source(source, str(path))
+        project.load(path.read_text("utf-8-sig"), str(path), imports=True)
+        program = compile_project(project)
     except Diagnostic as exc:
-        print(exc.render(str(path), source), file=sys.stderr)
+        project.errors.append(exc)
+    if project.errors:
+        for exc in project.errors:
+            print(exc.render(exc.token.path, project.sources[exc.token.path]), file=sys.stderr)
         return 1
     if args.command == "check":
         print(f"{path}: OK")
@@ -74,16 +93,23 @@ def dispatch(args) -> int:
         if EXE and not output.suffix:
             output = output.with_suffix(EXE)
     if output and (output.suffix.lower() == ".nax" or output.resolve() == path.resolve()
-                   or (output.exists() and output.samefile(path))):
+                   or (output.exists() and any(output.samefile(src) for src in project.sources))):
         raise ValueError("refusing to overwrite a Naxos source file")
     if args.command == "build":
-        native(program, args.O).build(output)
+        if args.incremental:
+            key = incremental.fingerprint(project.sources, args.O, args.debug)
+            if incremental.stamp(output, key):
+                print(f"{output}: up to date")
+                return 0
+        native(program, args.O, args.debug).build(output)
+        if args.incremental:
+            incremental.stamp(output, key, save=True)
         print(output)
         return 0
     if args.kind == "obj" and output is None:
         raise ValueError("emit --kind obj requires -o FILE")
-    data = (program.listing().encode() if args.kind == "bytecode"
-            else native(program, args.O).emit(args.kind))
+    data = (program.listing(args.debug).encode() if args.kind == "bytecode"
+            else native(program, args.O, args.debug).emit(args.kind))
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)

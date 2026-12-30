@@ -4,6 +4,10 @@ import io
 from pathlib import Path
 import re
 import unittest
+from tempfile import TemporaryDirectory
+from naxos import packages
+from naxos.project import Project
+from naxos.compiler import compile_project
 
 from naxos.bytecode import HEAP_LIMIT, INPUT_LIMIT
 from naxos.compiler import compile_source
@@ -77,6 +81,21 @@ class FrontendTests(unittest.TestCase):
         for source, error in cases:
             with self.subTest(source=source), self.assertRaisesRegex(Diagnostic, error):
                 compile_source(source)
+
+    def test_project_recovery(self):
+        project = Project("entry.nax", recover=True)
+        program = "fn bad() { let x = ; } fn a() { foo(); } fn main() { print(x); }"
+        project.load(program, project.path, imports=False)
+        compile_project(project)
+        self.assertEqual([e.token.text for e in project.errors], [";", "foo", "x"])
+
+    def test_local_dependency(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "naxos.json").write_text('{"dependencies":{"lib":"vendor"}}')
+            self.assertEqual(packages.resolve(root, "@lib/x.nax"), root / "vendor" / "x.nax")
+            with self.assertRaisesRegex(ValueError, "invalid package"):
+                packages.resolve(root, "@lib/../x.nax")
 
     def test_source_diagnostic(self):
         src = "fn main() {\n    print(x);\n}"

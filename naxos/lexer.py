@@ -10,6 +10,7 @@ class Token:
     text: str
     line: int
     column: int
+    path: str = ""
 
 
 class Diagnostic(Exception):
@@ -26,7 +27,7 @@ class Diagnostic(Exception):
 
 
 KEYWORDS = set("""
-    fn let mut if else while break continue return true false int bool str void
+    import fn let mut if else while break continue return true false int bool str void
 """.split())
 TOKEN_RE = re.compile(
     r"(?P<space>[ \r\n\t\v\f]+)|(?P<comment>//[^\n]*)|(?P<block>/\*)"
@@ -48,7 +49,7 @@ def string_value(t: Token) -> bytes:
     return re.sub(r"\\(.)", unescape, t.text[1:-1]).encode("utf-8")
 
 
-def lex(source: str) -> list[Token]:
+def lex(source: str, path: str = "") -> list[Token]:
     tokens = []
     offset, line, col = 0, 1, 1
     while offset < len(source):
@@ -56,7 +57,7 @@ def lex(source: str) -> list[Token]:
         if not match:
             char = source[offset]
             msg = "unterminated string" if char == '"' else f"unexpected character {char!r}"
-            raise Diagnostic(Token("invalid", char, line, col), msg)
+            raise Diagnostic(Token("invalid", char, line, col, path), msg)
         kind, text = match.lastgroup, match[0]
         if kind == "block":
             depth = 1
@@ -66,16 +67,16 @@ def lex(source: str) -> list[Token]:
                     text = source[offset:delimiter.end()]
                     break
             else:
-                raise Diagnostic(Token("block", text, line, col), "unterminated block comment")
+                raise Diagnostic(Token("block", text, line, col, path), "unterminated block comment")
         elif kind not in ("space", "comment"):
             if kind == "op" or (kind == "name" and text in KEYWORDS):
                 kind = text
-            tokens.append(Token(kind, text, line, col))
+            tokens.append(Token(kind, text, line, col, path))
         offset += len(text)
         if "\n" in text:
             line += text.count("\n")
             col = len(text) - text.rfind("\n")
         else:
             col += len(text)
-    tokens.append(Token("eof", "", line, col))
+    tokens.append(Token("eof", "", line, col, path))
     return tokens
