@@ -1,0 +1,15 @@
+// Infer both types from the arguments, including nested containers.
+fn replace<T, U>(fallback: U, values: vec[map[T]], key: str, item: T) -> U {
+    let previous: T = values[0][key];
+    values[0][key] = item;
+    print(previous);
+    return fallback;
+}
+
+fn main() {
+    let items = vec[map[int]]();
+    push(items, map[int]());
+    items[0]["score"] = 7;
+    print(replace("updated", items, "score", 42));
+    print(items[0]["score"]);
+}

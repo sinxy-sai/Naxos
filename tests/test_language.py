@@ -143,6 +143,25 @@ class VMTests(unittest.TestCase):
                 with self.subTest(path=path, output=output):
                     self.assertEqual(interpret(src, b"1a2b3"), (0, output.encode(), b""))
 
+    def test_multiple_type_parameters(self):
+        program = """
+        fn first<A,B>(y:B,x:A) -> A { let result:A=x; return result; }
+        fn forward<T,U>(a:T,b:U) -> T { return first(b,a); }
+        fn main() { print(forward(42,true)); print(forward(false,1)); print(forward(0,true)); }
+        """
+        self.assertEqual(interpret(program), (0, b"42\nfalse\n0\n", b""))
+        self.assertEqual(set(compile_source(program).functions),
+                         {"main", "first<int,bool>", "first<bool,int>",
+                          "forward<int,bool>", "forward<bool,int>"})
+        for src, error in [
+            ("fn f<A,A>(a:A) {} fn main() {}", "duplicate generic"),
+            ("fn f<A,B>(a:A) {} fn main() { f(1); }", "cannot infer 'B'"),
+            ("fn f<A,B>(a:A,b:B,c:B) {} fn main() { f(1,true,1); }", "expected bool"),
+            ("fn f<A,B>(a:A,b:B) {} fn main() { f(1); }", "expects 2"),
+        ]:
+            with self.subTest(src=src), self.assertRaisesRegex(Diagnostic, error):
+                compile_source(src)
+
     def test_specializations(self):
         program = "fn id<T>(a:T) -> T { return a; } fn main() { print(id(1)); print(id(true)); }"
         self.assertEqual(interpret(program), (0, b"1\ntrue\n", b""))

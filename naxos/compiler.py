@@ -90,7 +90,7 @@ def compile_project(project: Project) -> Program:
 
 
 class Lowerer:
-    def __init__(self, context: Types, fn: ast.Function, actual: str):
+    def __init__(self, context: Types, fn: ast.Function, actual: dict[str, str]):
         self.context = context
         self.actual = actual
         self.fn = fn
@@ -100,8 +100,7 @@ class Lowerer:
         self.code: list[Instruction] = []
 
     def resolve(self, t: Token, typ: str) -> str:
-        if self.fn.generic:
-            typ = substitute(typ, self.fn.generic.text, self.actual)
+        typ = substitute(typ, self.actual)
         return self.context.validate(t, typ)
 
     def compile(self, key: str) -> Function:
@@ -349,7 +348,7 @@ class Lowerer:
             result, op, data = name, "record", None
         elif name in self.context.functions:
             fn = self.context.functions[name]
-            if fn.generic:
+            if fn.generics and len(args) == len(fn.params):
                 name, fn = self.context.specialize(t, fn, [self.types[arg] for arg in args])
             signature = tuple((typ,) for _, typ in fn.params)
             result = fn.result

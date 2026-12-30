@@ -10,7 +10,7 @@ struct Module {
     declarations: vec[Node], ids: map[int], queue: vec[Function], bad: bool
 }
 struct Function {
-    mod: Module, decl: Node, name: str, actual: str, result: str,
+    mod: Module, decl: Node, name: str, actual: map[str], result: str,
     types: vec[str], ops: vec[Op], locals: vec[Local], loops: vec[Loop]
 }
 
@@ -38,7 +38,7 @@ fn inner(t: str) -> str { return slice(t, 4, len(t) - 1); }
 
 fn resolve_type(f: Function, t: str) -> str {
     if dynamic(t) { return slice(t, 0, 4) + resolve_type(f, inner(t)) + "]"; }
-    if t != "" && t == f.decl.kids[0].value { return f.actual; }
+    if has(f.actual, t) { return f.actual[t]; }
     return t;
 }
 
@@ -55,7 +55,7 @@ fn builtin(s: str) -> bool {
            s == "write_file" || s == "append_file";
 }
 
-fn enqueue(m: Module, d: Node, name: str, actual: str) -> Function {
+fn enqueue(m: Module, d: Node, name: str, actual: map[str]) -> Function {
     if !has(m.ids, name) {
         let f = Function(m, d, name, actual, "", vec[str](), vec[Op](), vec[Local](), vec[Loop]());
         f.result = resolve_type(f, d.kids[2].value);
@@ -126,8 +126,8 @@ fn load_module(m: Module, path: str, entry: bool) {
             push(m.declarations, d);
             m.decls[name] = d;
             m.paths[name] = path;
-            if d.tag == "fn" && d.kids[0].value == "" {
-                enqueue(m, d, name, "");
+            if d.tag == "fn" && len(d.kids[0].kids) == 0 {
+                enqueue(m, d, name, map[str]());
             } else if d.tag == "struct" || d.tag == "enum" {
                 let mut fields = d.kids;
                 if d.tag == "struct" { fields = d.kids[0].kids; }
@@ -146,9 +146,9 @@ fn load_module(m: Module, path: str, entry: bool) {
 }
 
 // Validate unused declarations as well as signatures reached by calls.
-fn valid_type(m: Module, t: str, generic: str) -> bool {
+fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
     if dynamic(t) { return valid_type(m, inner(t), generic); }
-    return t == generic || known(m, t);
+    return has(generic, t) || known(m, t);
 }
 
 fn validate_signatures(m: Module) {
@@ -159,11 +159,17 @@ fn validate_signatures(m: Module) {
         if d.tag == "enum" { continue; }
         let path = m.paths[d.value];
         let mut fields = d.kids[0].kids;
-        let mut generic = "";
+        let generic = map[bool]();
         if d.tag == "fn" {
-            generic = d.kids[0].value;
-            if generic != "" && (d.value == "main" || known(m, generic)) {
-                problem(m, path, d, "invalid generic parameter");
+            let names = d.kids[0].kids;
+            let mut k = 0;
+            while k < len(names) {
+                let param = names[k].value;
+                if d.value == "main" || known(m, param) || has(generic, param) {
+                    problem(m, path, names[k], "invalid generic parameter");
+                }
+                generic[param] = true;
+                k = k + 1;
             }
             let result = d.kids[2].value;
             if result != "void" && !valid_type(m, result, generic) {
@@ -278,8 +284,7 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
     return "void";
 }
 
-fn infer(f: Function, d: Node, args: vec[int]) -> str {
-    let param = d.kids[0].value;
+fn infer(f: Function, d: Node, args: vec[int], param: str) -> str {
     let mut i = 0;
     while i < len(args) {
         let mut pattern = d.kids[1].kids[i].kids[0].value;
@@ -320,12 +325,26 @@ fn call(f: Function, n: Node) -> int {
         return produce(f, "record", name, args, "");
     }
     let mut key = name;
-    let mut actual = "";
-    if d.kids[0].value != "" {
-        actual = infer(f, d, args);
-        if actual == "" || len(actual) > 256 { return reject(f, n, "cannot infer type"); }
-        key = name + "<" + actual + ">";
+    let actual = map[str]();
+    let generics = d.kids[0].kids;
+    i = 0;
+    while i < len(generics) {
+        let param = generics[i].value;
+        let t = infer(f, d, args, param);
+        if t == "" { return reject(f, n, "cannot infer " + param); }
+        let mut depth = 0;
+        let mut j = 0;
+        while j < len(t) {
+            if t[j] == 91 { depth = depth + 1; }
+            j = j + 1;
+        }
+        if depth > 32 { return reject(f, n, "generic specialization exceeds nesting limit"); }
+        actual[param] = t;
+        if i == 0 { key = key + "<"; } else { key = key + ","; }
+        key = key + t;
+        i = i + 1;
     }
+    if i > 0 { key = key + ">"; }
     let target = enqueue(m, d, key, actual);
     i = 0;
     while i < len(args) {

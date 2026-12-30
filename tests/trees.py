@@ -19,7 +19,8 @@ def block(items):
 def normalize(n):
     t = n.token.text
     if isinstance(n, ast.Function):
-        kids = [row("generic", n.generic.text if n.generic else ""), params(n.params), row("type", n.result)]
+        generics = row("generics", "", *(row("type", item.text) for item in n.generics))
+        kids = [generics, params(n.params), row("type", n.result)]
         if not n.external:
             kids.append(block(n.body))
         return row("extern" if n.external else "fn", t, *kids)

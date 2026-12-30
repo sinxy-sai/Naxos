@@ -246,6 +246,7 @@ class BackendTests(unittest.TestCase):
 
     def test_all_examples(self):
         examples = {
+            "generics.nax": "7\nupdated\n42\n",
             "types.nax": "3\n",
             "hello.nax": "你好，Naxos!\n42\n",
             "primes.nax": "2\n3\n5\n7\n11\n13\n17\n19\n23\n29\n31\n37\n41\n43\n47\n",
