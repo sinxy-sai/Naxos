@@ -1,5 +1,7 @@
 """Recursive-descent statements and precedence-climbing expressions."""
 
+import math
+
 from . import ast
 from .lexer import Diagnostic, Token, lex, string_value
 
@@ -37,11 +39,23 @@ class Parser:
             raise Diagnostic(self.token, f"expected {expected}, found {actual}")
         return self.take()
 
-    def parse(self, errors: list[Diagnostic] | None = None) -> list[ast.Import | ast.Function]:
+    def parse(self, errors: list[Diagnostic] | None = None) -> list[ast.Import | ast.Function | ast.Record | ast.Enum]:
         items = []
         while self.token.kind != "eof":
             try:
-                if self.accept("import"):
+                if self.accept("struct"):
+                    name = self.expect("name")
+                    self.expect("{")
+                    items.append(ast.Record(name, self.parameters("}")))
+                elif self.accept("enum"):
+                    name = self.expect("name")
+                    self.expect("{")
+                    variants = [self.expect("name")]
+                    while self.accept(","):
+                        variants.append(self.expect("name"))
+                    self.expect("}")
+                    items.append(ast.Enum(name, variants))
+                elif self.accept("import"):
                     token = self.expect("string")
                     self.expect(";")
                     items.append(ast.Import(token, string_value(token).decode()))
@@ -52,36 +66,50 @@ class Parser:
                     raise
                 errors.append(exc)
                 # Only resume where a fresh top-level declaration can start.
-                while self.token.kind not in ("fn", "import", "eof"):
+                while self.token.kind not in ("fn", "import", "struct", "enum", "eof"):
                     self.take()
         return items
 
     def function(self) -> ast.Function:
         self.expect("fn")
         name = self.expect("name")
+        generic = None
+        if self.accept("<"):
+            generic = self.expect("name")
+            self.expect(">")
         self.expect("(")
+        params = self.parameters(")")
+        result = "void"
+        if self.accept("->") and not self.accept("void"):
+            result = self.value_type()
+        return ast.Function(name, params, result, self.block(), generic)
+
+    def parameters(self, end: str) -> list[tuple[Token, str]]:
         params = []
-        if self.token.kind != ")":
+        if self.token.kind != end:
             while True:
                 param = self.expect("name")
                 self.expect(":")
                 params.append((param, self.value_type()))
                 if not self.accept(","):
                     break
-        self.expect(")")
-        result = "void"
-        if self.accept("->") and not self.accept("void"):
-            result = self.value_type()
-        return ast.Function(name, params, result, self.block())
+        self.expect(end)
+        return params
 
     def value_type(self) -> str:
-        if self.token.kind in ("int", "bool", "str"):
-            return self.take().kind
+        if self.token.kind in ("int", "bool", "str", "float", "name"):
+            return self.take().text
+        if self.token.kind in ("vec", "map"):
+            kind = self.take().kind
+            self.expect("[")
+            elem = self.value_type()
+            self.expect("]")
+            return f"{kind}[{elem}]"
         if self.accept("["):
             self.expect("int")
             self.expect("]")
             return "[int]"
-        raise Diagnostic(self.token, "expected a type (int, bool, str or [int])")
+        raise Diagnostic(self.token, "expected a type")
 
     def block(self) -> list[ast.Stmt]:
         self.expect("{")
@@ -117,7 +145,7 @@ class Parser:
         else:
             expr = self.expression()
             if self.accept("="):
-                if not isinstance(expr, (ast.Name, ast.Index)):
+                if not isinstance(expr, (ast.Name, ast.Index, ast.Member)):
                     raise Diagnostic(token, "invalid assignment target")
                 stmt = ast.Assign(token, expr, self.expression())
             else:
@@ -157,6 +185,18 @@ class Parser:
                 expr = ast.Name(token)
         elif self.accept("true") or self.accept("false"):
             expr = ast.Literal(token, token.kind == "true")
+        elif self.accept("vec") or self.accept("map"):
+            self.expect("[")
+            element = self.value_type()
+            self.expect("]")
+            self.expect("(")
+            self.expect(")")
+            expr = ast.Call(token, [], element)
+        elif self.accept("decimal"):
+            value = float(token.text)
+            if not math.isfinite(value):
+                raise Diagnostic(token, "float literal out of range")
+            expr = ast.Literal(token, value)
         elif self.accept("number"):
             digits = token.text.lstrip("0") or "0"
             if len(digits) > 19:
@@ -166,7 +206,10 @@ class Parser:
             expr = ast.Literal(token, string_value(token))
         else:
             raise Diagnostic(token, "expected an expression")
-        while self.token.kind == "[":
+        while self.token.kind in ("[", "."):
+            if self.accept("."):
+                expr = ast.Member(self.expect("name"), expr)
+                continue
             bracket = self.take()
             expr = ast.Index(bracket, expr, self.expression())
             self.expect("]")

@@ -11,7 +11,8 @@ fn name_start(c: int) -> bool {
 }
 
 fn keyword(s: str) -> bool {
-    return s == "import" || s == "fn" || s == "let" || s == "mut" || s == "if" ||
+    return s == "struct" || s == "enum" || s == "vec" || s == "map" || s == "float" ||
+           s == "import" || s == "fn" || s == "let" || s == "mut" || s == "if" ||
            s == "else" || s == "while" || s == "break" || s == "continue" ||
            s == "return" || s == "true" || s == "false" || s == "int" ||
            s == "bool" || s == "str" || s == "void";
@@ -91,7 +92,13 @@ fn main() -> int {
         }
         if digit(c) {
             while i < n && digit(s[i]) { i = i + 1; }
-            emit(start, "number", slice(s, start, i));
+            if i + 1 < n && s[i] == 46 && digit(s[i + 1]) {
+                i = i + 1;
+                while i < n && digit(s[i]) { i = i + 1; }
+                emit(start, "decimal", slice(s, start, i));
+            } else {
+                emit(start, "number", slice(s, start, i));
+            }
             continue;
         }
         if c == 34 {
@@ -109,7 +116,7 @@ fn main() -> int {
         }
         if i < n && double_op(slice(s, start, i + 1)) {
             i = i + 1;
-        } else if !contains("+-*/%!=<>(){}[],:;", c) {
+        } else if !contains("+-*/%!=<>(){}[],.:;", c) {
             return error_at(start, "unexpected byte");
         }
         let op = slice(s, start, i);

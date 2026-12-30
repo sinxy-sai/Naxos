@@ -47,7 +47,17 @@ class FrontendTests(unittest.TestCase):
             ("fn main() {} fn f(x: int, x: int) {}", "duplicate binding"),
             ("fn main() {} fn f() -> int { if true { return 1; } }", "not all paths"),
             ("fn main() { print(1) }", "expected ';'"),
-            ("fn main() { let x: float = 1; }", "expected a type"),
+            ("fn main() { let x: float = 1; }", "expected float"),
+            ("fn main() { let x: Unknown = 1; }", "expected a type"),
+            ("fn main() { print(1.0 + 1); }", "expected float"),
+            ("fn main() { let x = vec[int](); push(x, true); }", "expected int"),
+            ("fn main() { let x = map[int](); x[0] = 42; }", "expected str"),
+            ("fn main() { pop(ints(1)); }", "expected a vector"),
+            ("enum A { B } fn main() { print(A.B == 0); }", "expected A"),
+            ("enum A { B, B } fn main() {}", "duplicate member"),
+            ("struct S { x: int } fn main() { S(1).x = true; }", "expected int"),
+            ("struct S { x: int } fn main() { S(1).y = 1; }", "unknown field"),
+            ("fn f<T>(a:T,b:T) {} fn main() { f(1,true); }", "expected int"),
             ("fn main() { 1 = 2; }", "invalid assignment"),
             ("fn main() { 1 + 2; }", "function call or assignment"),
             ("fn main() { let x = 1; x = 2; }", "immutable"),
@@ -130,6 +140,11 @@ class VMTests(unittest.TestCase):
             for src, output in zip(programs, outputs):
                 with self.subTest(path=path, output=output):
                     self.assertEqual(interpret(src, b"1a2b3"), (0, output.encode(), b""))
+
+    def test_specializations(self):
+        program = "fn id<T>(a:T) -> T { return a; } fn main() { print(id(1)); print(id(true)); }"
+        self.assertEqual(interpret(program), (0, b"1\ntrue\n", b""))
+        self.assertEqual(set(compile_source(program).functions), {"main", "id<int>", "id<bool>"})
 
     def test_precedence(self):
         program = """

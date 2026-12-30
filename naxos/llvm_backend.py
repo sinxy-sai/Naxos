@@ -18,7 +18,8 @@ I64 = ir.IntType(64)
 PTR = I8.as_pointer()
 VOID = ir.VoidType()
 SLICE = ir.LiteralStructType([PTR, I64])
-TYPES = {"bool": I1, "int": I64, "str": SLICE, "[int]": SLICE, "void": VOID}
+DOUBLE = ir.DoubleType()
+TYPES = {"float": DOUBLE, "bool": I1, "int": I64, "str": SLICE, "[int]": SLICE, "void": VOID}
 WINDOWS = os.name == "nt"
 
 
@@ -48,18 +49,23 @@ class Module:
         self.declare("nx_release", VOID)
         self.declare("memcmp", I32, PTR, PTR, I64)
         self.declare("memcpy", PTR, PTR, PTR, I64)
+        self.declare("nx_find", I64, PTR, PTR, I64)
+        self.declare("nx_append", PTR, PTR, I64, I64)
         self.io_adapters()
 
         self.functions = {}
         for fn in program.functions.values():
-            params = [TYPES[typ] for typ in fn.types[:fn.arity]]
+            params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
             # The hidden parameter counts active Naxos calls, including main.
-            func = self.declare("nax." + fn.name, TYPES[fn.result], I32, *params)
+            func = self.declare("nax." + fn.name, self.type_of(fn.result), I32, *params)
             func.linkage = "internal"
             self.functions[fn.name] = func
         for fn in program.functions.values():
             FunctionEmitter(self, fn).emit()
         self.entry()
+
+    def type_of(self, typ):
+        return I64 if typ in self.program.enums else TYPES.get(typ, PTR)
 
     def debug_file(self, path):
         file = Path(path).absolute()
@@ -138,16 +144,16 @@ class FunctionEmitter:
             self.func.set_metadata("dbg", self.scope)
         self.b = ir.IRBuilder(self.func.append_basic_block("entry"))
         # A register has a stable type. LLVM promotes these slots to SSA.
-        self.slots = [self.b.alloca(TYPES[t], name=f"r{i}") for i, t in enumerate(fn.types)]
+        self.slots = [self.b.alloca(module.type_of(t), name=f"r{i}") for i, t in enumerate(fn.types)]
         for slot, param in zip(self.slots, self.func.args[1:]):
             self.b.store(param, slot)
-        self.scratch = self.b.alloca(I8, I32(20), name="digits")
+        self.scratch = self.b.alloca(I8, I32(64), name="digits")
         self.abort = self.func.append_basic_block("abort")
         ret = ir.IRBuilder(self.abort)
         if fn.result == "void":
             ret.ret_void()
         else:
-            ret.ret(ir.Constant(TYPES[fn.result], None))
+            ret.ret(ir.Constant(module.type_of(fn.result), None))
 
     def emit(self):
         # Split at branch destinations and conditional fallthroughs.
@@ -222,17 +228,70 @@ class FunctionEmitter:
         ok = self.runtime("nx_write", I32(1), ptr, size)
         self.guard(inst, self.b.not_(ok), "output error")
 
+    def slot_store(self, addr, value):
+        b = self.b
+        b.store(value, b.bitcast(addr, value.type.as_pointer()))
+        b.store(I8(int(value.type in (PTR, SLICE))), b.gep(addr, [I64(16)]))
+
+    def slot_load(self, inst, addr):
+        typ = self.module.type_of(self.fn.types[inst.dst])
+        return self.b.load(self.b.bitcast(addr, typ.as_pointer()))
+
+    def length_ptr(self, obj):
+        return self.b.bitcast(self.b.gep(obj, [I64(8)]), I64.as_pointer())
+
+    def append(self, inst, obj, stride):
+        addr = self.runtime("nx_append", obj, I64(stride), I64(HEAP_LIMIT))
+        self.guard(inst, self.b.icmp_unsigned("==", addr, PTR(None)), "heap limit exceeded")
+        return addr
+
+    def container_access(self, inst, values, is_map):
+        b = self.b
+        obj, key = values[:2]
+        size = b.load(self.length_ptr(obj))
+        index = self.runtime("nx_find", obj, *self.unpack(key)) if is_map else key
+        missing = b.icmp_unsigned(">=", index, size)
+        if inst.op == "has":
+            return b.not_(missing)
+        if is_map and inst.op == "store":
+            insert = self.func.append_basic_block("insert")
+            update = self.func.append_basic_block("update")
+            b.cbranch(missing, insert, update)
+            b.position_at_end(insert)
+            self.slot_store(self.append(inst, obj, 48), key)
+            b.branch(update)
+            b.position_at_end(update)
+        else:
+            self.guard(inst, missing, "missing map key" if is_map else "index out of bounds")
+        buf = b.load(b.bitcast(obj, PTR.as_pointer()))
+        offset = b.mul(index, I64(48 if is_map else 24))
+        addr = b.gep(buf, [b.add(offset, I64(24)) if is_map else offset])
+        if inst.op == "load":
+            return self.slot_load(inst, addr)
+        self.slot_store(addr, values[2])
+
     def instruction(self, inst: Instruction, values):
         b = self.b
         op, data = inst.op, inst.data
         x = values[0] if values else None
         y = values[1] if len(values) > 1 else None
         typ = self.fn.types[inst.args[0]] if values else None
+        if typ == "float":
+            if op == "neg":
+                return b.fneg(x)
+            if op in ("+", "-", "*", "/"):
+                if op == "/":
+                    self.guard(inst, b.fcmp_ordered("==", y, DOUBLE(0)), "division by zero")
+                return {"+": b.fadd, "-": b.fsub, "*": b.fmul, "/": b.fdiv}[op](x, y)
+            if op == "!=":
+                return b.fcmp_unordered(op, x, y)
+            if op in ("==", ">", ">=", "<", "<="):
+                return b.fcmp_ordered(op, x, y)
         match op:
             case "const":
                 if isinstance(data, bytes):
                     return self.pair(self.module.string(data), I64(len(data)))
-                return TYPES[self.fn.types[inst.dst]](data)
+                return self.module.type_of(self.fn.types[inst.dst])(data)
             case "copy":
                 return x
             case "neg":
@@ -271,8 +330,36 @@ class FunctionEmitter:
                 b.cbranch(b.load(self.module.failed), self.abort, ok)
                 b.position_at_end(ok)
                 return result
+            case "record":
+                obj = self.allocate(inst, I64(len(values) * 24))
+                for i, value in enumerate(values):
+                    self.slot_store(b.gep(obj, [I64(i * 24)]), value)
+                return obj
+            case "getfield" | "setfield":
+                addr = b.gep(x, [I64(data * 24)])
+                if op == "getfield":
+                    return self.slot_load(inst, addr)
+                self.slot_store(addr, y)
+            case "container":
+                return self.allocate(inst, I64(24))
             case "len":
+                if x.type == PTR:
+                    return b.load(self.length_ptr(x))
                 return b.extract_value(x, 1)
+            case "push":
+                self.slot_store(self.append(inst, x, 24), y)
+            case "pop":
+                size = self.length_ptr(x)
+                n = b.load(size)
+                self.guard(inst, b.icmp_unsigned("==", n, I64(0)), "pop from empty vector")
+                index = b.sub(n, I64(1))
+                b.store(index, size)
+                buf = b.load(b.bitcast(x, PTR.as_pointer()))
+                addr = b.gep(buf, [b.mul(index, I64(24))])
+                b.store(I8(0), b.gep(addr, [I64(16)]))
+                return self.slot_load(inst, addr)
+            case "load" | "store" | "has" if x.type == PTR:
+                return self.container_access(inst, values, typ.startswith("map["))
             case "ints":
                 self.guard(inst, b.icmp_signed("<", x, I64(0)), "negative array length")
                 self.guard(inst, b.icmp_unsigned(">", x, I64(HEAP_LIMIT // 8)), "heap limit exceeded")
@@ -312,6 +399,14 @@ class FunctionEmitter:
             case "write" | "print":
                 if typ == "int":
                     self.output(inst, *self.decimal(self.scratch, x))
+                elif typ == "float":
+                    name = "_snprintf" if WINDOWS else "snprintf"
+                    if name not in self.module.ir.globals:
+                        fmt = ir.FunctionType(I32, [PTR, I64, PTR], var_arg=True)
+                        ir.Function(self.module.ir, fmt, name)
+                    n = self.runtime(name, self.scratch, I64(64), self.module.string(b"%.15g"), x)
+                    self.guard(inst, b.icmp_unsigned(">=", n, I32(64)), "output error")
+                    self.output(inst, self.scratch, b.zext(n, I64))
                 elif typ == "bool":
                     ptr = b.select(x, self.module.string(b"true"), self.module.string(b"false"))
                     self.output(inst, ptr, b.select(x, I64(4), I64(5)))

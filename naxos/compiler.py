@@ -6,12 +6,16 @@ from . import ast
 from .bytecode import Function, Instruction, Program
 from .lexer import Diagnostic, Token
 from .project import Project
+from .typesys import Types, element, substitute
 
 # Each parameter position lists its accepted types.
 BUILTINS = {
-    "print": ((("int", "str", "bool"),), "void"),
-    "write": ((("int", "str", "bool"),), "void"),
-    "len": ((("str", "[int]"),), "int"),
+    "print": ((("int", "str", "bool", "float"),), "void"),
+    "write": ((("int", "str", "bool", "float"),), "void"),
+    "len": (((),), "int"),
+    "push": (((), ()), "void"),
+    "pop": (((),), "int"),
+    "has": (((), ("str",)), "bool"),
     "ints": ((("int",),), "[int]"),
     "slice": ((("str",), ("int",), ("int",)), "str"),
     "text": ((("int",),), "str"),
@@ -38,38 +42,61 @@ def compile_source(source: str, path: str = "<input>") -> Program:
 
 
 def compile_project(project: Project) -> Program:
-    declarations = {}
+    types = Types()
+    for item in project.types:
+        try:
+            if item.token.text in BUILTINS or item.token.text == "main":
+                raise Diagnostic(item.token, "reserved type name")
+            types.define(item)
+        except Diagnostic as exc:
+            project.report(exc)
+    for name, fields in types.records.items():
+        for token, typ in fields:
+            try:
+                types.validate(token, typ)
+            except Diagnostic as exc:
+                project.report(exc)
     for fn in project.functions:
         name = fn.token.text
-        if name in declarations or name in BUILTINS:
+        if name in types.functions or name in BUILTINS or name in types.records or name in types.enums:
             project.report(Diagnostic(fn.token, f"function '{name}' already defined"))
             continue
-        declarations[name] = fn
-    main = declarations.get("main")
+        try:
+            types.declare(fn)
+        except Diagnostic as exc:
+            project.report(exc)
+    main = types.functions.get("main")
     if not main:
         if not project.errors:
             project.report(Diagnostic(project.location(), "missing entry function 'main'"))
     elif main.params or main.result not in ("void", "int"):
         project.report(Diagnostic(main.token, "main must have no parameters and return void or int"))
     functions = {}
-    for name, fn in declarations.items():
+    # Compiling a call can append a new concrete instance to this queue.
+    for name, fn, actual in types.pending:
         try:
-            functions[name] = Lowerer(declarations, fn).compile()
+            functions[name] = Lowerer(types, fn, actual).compile(name)
         except Diagnostic as exc:
             project.report(exc)
-    return Program(project.path, functions)
+    return Program(project.path, functions, set(types.enums))
 
 
 class Lowerer:
-    def __init__(self, declarations: dict[str, ast.Function], fn: ast.Function):
-        self.declarations = declarations
+    def __init__(self, context: Types, fn: ast.Function, actual: str):
+        self.context = context
+        self.actual = actual
         self.fn = fn
         self.scopes: list[dict[str, Binding]] = [{}]
         self.loops: list[Loop] = []
         self.types: list[str] = []
         self.code: list[Instruction] = []
 
-    def compile(self) -> Function:
+    def resolve(self, t: Token, typ: str) -> str:
+        if self.fn.generic:
+            typ = substitute(typ, self.fn.generic.text, self.actual)
+        return self.context.validate(t, typ)
+
+    def compile(self, key: str) -> Function:
         for name, typ in self.fn.params:
             self.bind(name, typ, False)
         falls_through = self.statements(self.fn.body)
@@ -77,7 +104,7 @@ class Lowerer:
             if self.fn.result != "void":
                 raise Diagnostic(self.fn.token, f"not all paths return {self.fn.result}")
             self.emit(self.fn.token, "ret")
-        return Function(self.fn.token.text, len(self.fn.params), self.fn.result, self.types, self.code, self.fn.token)
+        return Function(key, len(self.fn.params), self.fn.result, self.types, self.code, self.fn.token)
 
     def register(self, typ: str) -> int:
         self.types.append(typ)
@@ -132,7 +159,7 @@ class Lowerer:
         if isinstance(stmt, ast.Let):
             reg = self.expression(stmt.value)
             if stmt.annotation:
-                self.expect_type(t, reg, stmt.annotation)
+                self.expect_type(t, reg, self.resolve(t, stmt.annotation))
             dst = self.bind(t, self.types[reg], stmt.mutable)
             self.emit(t, "copy", reg, dst=dst)
         elif isinstance(stmt, ast.Assign):
@@ -143,10 +170,15 @@ class Lowerer:
                 reg = self.expression(stmt.value)
                 self.expect_type(t, reg, self.types[binding.reg])
                 self.emit(t, "copy", reg, dst=binding.reg)
-            else:
-                base, index = self.index_args(stmt.target, store=True)
+            elif isinstance(stmt.target, ast.Member):
+                base, field, typ = self.member(stmt.target)
                 reg = self.expression(stmt.value)
-                self.expect_type(t, reg, "int")
+                self.expect_type(t, reg, typ)
+                self.emit(stmt.target.token, "setfield", base, reg, data=field)
+            else:
+                base, index, typ = self.index_args(stmt.target, store=True)
+                reg = self.expression(stmt.value)
+                self.expect_type(t, reg, typ)
                 self.emit(stmt.target.token, "store", base, index, reg)
         elif isinstance(stmt, ast.ExprStmt):
             self.call(stmt.expr)
@@ -197,20 +229,28 @@ class Lowerer:
             raise AssertionError(stmt)
         return True
 
-    def index_args(self, expr: ast.Index, store=False) -> tuple[int, int]:
+    def member(self, expr: ast.Member) -> tuple[int, int, str]:
         base = self.expression(expr.base)
-        if store:
-            self.expect_type(expr.token, base, "[int]")
-        else:
-            self.expect_type(expr.token, base, "[int]", "str")
+        typ = self.types[base]
+        for i, (name, field) in enumerate(self.context.records.get(typ, [])):
+            if name.text == expr.token.text:
+                return base, i, field
+        raise Diagnostic(expr.token, f"unknown field '{expr.token.text}' on {typ}")
+
+    def index_args(self, expr: ast.Index, store=False) -> tuple[int, int, str]:
+        base = self.expression(expr.base)
+        typ = self.types[base]
+        if not element(typ):
+            allowed = ("[int]",) if store else ("[int]", "str")
+            self.expect_type(expr.token, base, *allowed)
         index = self.expression(expr.index)
-        self.expect_type(expr.token, index, "int")
-        return base, index
+        self.expect_type(expr.token, index, "str" if typ.startswith("map[") else "int")
+        return base, index, element(typ) or "int"
 
     def expression(self, expr: ast.Expr) -> int:
         t = expr.token
         if isinstance(expr, ast.Literal):
-            typ = {int: "int", bool: "bool", bytes: "str"}[type(expr.value)]
+            typ = {int: "int", float: "float", bool: "bool", bytes: "str"}[type(expr.value)]
             if typ == "int" and expr.value >= 2**63:
                 raise Diagnostic(t, "integer literal out of range")
             return self.value(t, "const", typ, data=expr.value)
@@ -222,11 +262,23 @@ class Lowerer:
                 raise Diagnostic(t, "void function has no value")
             return result
         if isinstance(expr, ast.Index):
-            return self.value(t, "load", "int", *self.index_args(expr))
+            base, index, typ = self.index_args(expr)
+            return self.value(t, "load", typ, base, index)
+        if isinstance(expr, ast.Member):
+            if isinstance(expr.base, ast.Name) and expr.base.token.text in self.context.enums:
+                name = expr.base.token.text
+                variants = self.context.enums[name]
+                if t.text not in variants:
+                    raise Diagnostic(t, f"unknown variant '{t.text}' on {name}")
+                return self.value(t, "const", name, data=variants.index(t.text))
+            base, field, typ = self.member(expr)
+            return self.value(t, "getfield", typ, base, data=field)
         if isinstance(expr, ast.Unary):
-            if t.kind == "-" and isinstance(expr.operand, ast.Literal) and expr.operand.value == 2**63:
+            if t.kind == "-" and isinstance(expr.operand, ast.Literal) and type(expr.operand.value) is int and expr.operand.value == 2**63:
                 return self.value(t, "const", "int", data=-(2**63))
             arg = self.expression(expr.operand)
+            if t.kind == "-" and self.types[arg] == "float":
+                return self.value(t, "neg", "float", arg)
             typ, op = ("int", "neg") if t.kind == "-" else ("bool", "not")
             self.expect_type(t, arg, typ)
             return self.value(t, op, typ, arg)
@@ -249,37 +301,58 @@ class Lowerer:
             return dst
         right = self.expression(expr.right)
         if op in ("==", "!="):
-            self.expect_type(t, left, "int", "bool", "str")
+            self.expect_type(t, left, "int", "bool", "str", "float", *self.context.enums)
             self.expect_type(t, right, self.types[left])
             return self.value(t, op, "bool", left, right)
         if op == "+" and self.types[left] == "str":
             self.expect_type(t, right, "str")
             return self.value(t, "concat", "str", left, right)
-        self.expect_type(t, left, "int")
-        self.expect_type(t, right, "int")
-        typ = "bool" if op in ("<", "<=", ">", ">=") else "int"
+        number = "float" if self.types[left] == "float" and op != "%" else "int"
+        self.expect_type(t, left, number)
+        self.expect_type(t, right, number)
+        typ = "bool" if op in ("<", "<=", ">", ">=") else number
         return self.value(t, op, typ, left, right)
 
     def call(self, expr: ast.Call) -> int | None:
         t = expr.token
         name = t.text
+        if expr.element:
+            elem = self.resolve(t, expr.element)
+            return self.value(t, "container", f"{name}[{elem}]")
+        args = [self.expression(arg) for arg in expr.args]
         if name in BUILTINS:
             signature, result = BUILTINS[name]
             op, data = name, None
-        elif name in self.declarations:
-            fn = self.declarations[name]
+            if len(args) == len(signature) and name in ("len", "push", "pop", "has"):
+                typ = self.types[args[0]]
+                elem = element(typ)
+                if name == "len" and not elem:
+                    self.expect_type(t, args[0], "str", "[int]")
+                if name == "has" and not typ.startswith("map["):
+                    raise Diagnostic(t, "expected a map")
+                if name in ("push", "pop") and not typ.startswith("vec["):
+                    raise Diagnostic(t, "expected a vector")
+                if name == "push":
+                    self.expect_type(t, args[1], elem)
+                if name == "pop":
+                    result = elem
+        elif name in self.context.records:
+            signature = tuple((typ,) for _, typ in self.context.records[name])
+            result, op, data = name, "record", None
+        elif name in self.context.functions:
+            fn = self.context.functions[name]
+            if fn.generic:
+                name, fn = self.context.specialize(t, fn, [self.types[arg] for arg in args])
             signature = tuple((typ,) for _, typ in fn.params)
             result = fn.result
             op, data = "call", name
         else:
             raise Diagnostic(t, f"unknown function '{name}'")
-        if len(expr.args) != len(signature):
-            raise Diagnostic(t, f"'{name}' expects {len(signature)} argument(s), got {len(expr.args)}")
-        args = []
-        for arg, types in zip(expr.args, signature):
-            reg = self.expression(arg)
-            self.expect_type(arg.token, reg, *types)
-            args.append(reg)
+        if len(args) != len(signature):
+            raise Diagnostic(t, f"'{name}' expects {len(signature)} argument(s), got {len(args)}")
+        for arg, reg, types in zip(expr.args, args, signature):
+            if types:
+                self.expect_type(arg.token, reg, *types)
         if result == "void":
             self.emit(t, op, *args, data=data)
             return None

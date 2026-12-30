@@ -56,6 +56,9 @@ class NativeCode:
                 ):
                     address = ctypes.cast(getattr(crt, name), ctypes.c_void_p).value
                     library.import_symbol(name, address)
+                # _snprintf is a legacy CRT export, not part of the UCRT API.
+                legacy = ctypes.CDLL("msvcrt")
+                library.import_symbol("_snprintf", ctypes.cast(legacy._snprintf, ctypes.c_void_p).value)
                 ntdll = ctypes.CDLL("ntdll")
                 if hasattr(ntdll, "__chkstk"):
                     address = ctypes.cast(getattr(ntdll, "__chkstk"), ctypes.c_void_p).value

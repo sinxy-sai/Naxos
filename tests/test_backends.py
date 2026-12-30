@@ -22,7 +22,7 @@ def invoke(*args, data=b""):
 
 
 class BackendTests(unittest.TestCase):
-    maxDiff = 1200
+    maxDiff = 4096
 
     def setUp(self):
         folder = TemporaryDirectory(prefix="naxos tests ")
@@ -120,6 +120,32 @@ class BackendTests(unittest.TestCase):
         want = b'0\n-123\n3\n0\n' + data + b'\n9\ntrue\n228\ntrue\nfalse\ntrue\nn=-123!\na"b\\c\r\t\n0\n'
         self.compare(source, want, data=data)
 
+    def test_containers(self):
+        source = r'''
+        fn id<T>(v:T) -> T { return v; }
+        fn main() {
+            let m = map[vec[str]]();
+            let a = vec[str]();
+            let mut i = 0;
+            while i < 100 {
+                push(a, text(i));
+                m[text(i)] = a;
+                i = i + 1;
+            }
+            m["0"] = vec[str]();
+            push(m["0"], "ok");
+            print(pop(m["0"]));
+            print(pop(m["99"]));
+            print(len(a));
+            print(len(m));
+            print(has(m, "0\0"));
+            print(id(-2.25) / 1.5);
+            print(id(a[5]));
+            print(1.0 < 2.0);
+        }
+        '''
+        self.compare(source, b"ok\n99\n99\n100\nfalse\n-1.5\n5\ntrue\n")
+
     def test_argument_order(self):
         source = """
         fn next(a: [int]) -> int { a[0] = a[0] + 1; return a[0]; }
@@ -134,6 +160,9 @@ class BackendTests(unittest.TestCase):
 
     def test_runtime_errors(self):
         cases = [
+            ("pop(vec[int]())", "pop", "pop from empty vector"),
+            ('map[int]()["a"]', '["a"]', "missing map key"),
+            ("1.0 / 0.0", "/", "division by zero"),
             ("1 / 0", "/", "division by zero"),
             ("3 % 0", "%", "division by zero"),
             ("ints(-1)", "ints", "negative array length"),
@@ -157,6 +186,7 @@ class BackendTests(unittest.TestCase):
 
     def test_all_examples(self):
         examples = {
+            "types.nax": "3\n",
             "hello.nax": "你好，Naxos!\n42\n",
             "primes.nax": "2\n3\n5\n7\n11\n13\n17\n19\n23\n29\n31\n37\n41\n43\n47\n",
             "fibonacci.nax": "".join(f"fib({i}) = {x}\n" for i, x in enumerate(
