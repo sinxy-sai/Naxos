@@ -143,6 +143,30 @@ class VMTests(unittest.TestCase):
                 with self.subTest(path=path, output=output):
                     self.assertEqual(interpret(src, b"1a2b3"), (0, output.encode(), b""))
 
+    def test_for_scope_and_assignment(self):
+        source = """
+        fn main() {
+            let i = "outer";
+            let mut total = 0;
+            for i in -2..3 { total += i * i; }
+            for j in 3..0 { total += 10; }
+            print(total);
+            print(i);
+        }
+        """
+        self.assertEqual(interpret(source), (0, b"10\nouter\n", b""))
+        for stmt, error in [
+            ("for i in 0..1 { i += 1; }", "immutable"),
+            ("for i in 0..1 {} print(i);", "unknown variable"),
+            ("for i in 0..1 { let i = 0; }", "duplicate binding"),
+            ("for i in true..3 {}", "expected int"),
+            ("for i in map[int]() {}", "expected a range"),
+            ("let mut x = true; x += true;", "expected int"),
+            ("let mut x = 1.5; x %= 1.5;", "expected int"),
+        ]:
+            with self.subTest(stmt=stmt), self.assertRaisesRegex(Diagnostic, error):
+                compile_source("fn main() {" + stmt + "}")
+
     def test_multiple_type_parameters(self):
         program = """
         fn first<A,B>(y:B,x:A) -> A { let result:A=x; return result; }

@@ -174,17 +174,19 @@ class Lowerer:
                 binding = self.lookup(stmt.target.token)
                 if not binding.mutable:
                     raise Diagnostic(t, f"cannot assign to immutable binding '{stmt.target.token.text}'")
-                reg = self.expression(stmt.value)
+                reg = self.assigned_value(stmt, binding.reg)
                 self.expect_type(t, reg, self.types[binding.reg])
                 self.emit(t, "copy", reg, dst=binding.reg)
             elif isinstance(stmt.target, ast.Member):
                 base, field, typ = self.member(stmt.target)
-                reg = self.expression(stmt.value)
+                old = None if stmt.op.kind == "=" else self.value(stmt.target.token, "getfield", typ, base, data=field)
+                reg = self.assigned_value(stmt, old)
                 self.expect_type(t, reg, typ)
                 self.emit(stmt.target.token, "setfield", base, reg, data=field)
             else:
                 base, index, typ = self.index_args(stmt.target, store=True)
-                reg = self.expression(stmt.value)
+                old = None if stmt.op.kind == "=" else self.value(stmt.target.token, "load", typ, base, index)
+                reg = self.assigned_value(stmt, old)
                 self.expect_type(t, reg, typ)
                 self.emit(stmt.target.token, "store", base, index, reg)
         elif isinstance(stmt, ast.ExprStmt):
@@ -212,6 +214,8 @@ class Lowerer:
             if done:
                 done.data = len(self.code)
             return then_live or else_live
+        elif isinstance(stmt, ast.For):
+            self.for_loop(stmt)
         elif isinstance(stmt, ast.While):
             loop = Loop(len(self.code))
             self.loops.append(loop)
@@ -235,6 +239,51 @@ class Lowerer:
         else:
             raise AssertionError(stmt)
         return True
+
+    def assigned_value(self, stmt: ast.Assign, old: int | None) -> int:
+        right = self.expression(stmt.value)
+        if stmt.op.kind == "=":
+            return right
+        return self.operation(stmt.op, stmt.op.kind[0], old, right)
+
+    def for_loop(self, stmt: ast.For):
+        t = stmt.token
+        source = self.expression(stmt.source)
+        item = "int"
+        if stmt.stop is not None:
+            self.expect_type(t, source, "int")
+            cursor = self.value(t, "copy", "int", source)
+            end = self.expression(stmt.stop)
+            self.expect_type(t, end, "int")
+            limit = self.value(t, "copy", "int", end)
+        else:
+            typ = self.types[source]
+            if typ.startswith("vec["):
+                item = element(typ)
+            elif typ not in ("[int]", "str"):
+                raise Diagnostic(t, "expected a range, vector, integer array or string")
+            source = self.value(t, "copy", typ, source)
+            cursor = self.value(t, "const", "int", data=0)
+            limit = self.value(t, "len", "int", source)
+        step = self.value(t, "const", "int", data=1)
+        loop = Loop(len(self.code))
+        self.loops.append(loop)
+        test = self.value(t, "<", "bool", cursor, limit)
+        loop.breaks.append(self.emit(t, "br_false", test))
+        self.scopes.append({})
+        dst = self.bind(stmt.name, item, False)
+        if stmt.stop is not None:
+            self.emit(t, "copy", cursor, dst=dst)
+        else:
+            self.emit(t, "load", source, cursor, dst=dst)
+        # Advance the private cursor first so continue targets the usual test.
+        self.emit(t, "+", cursor, step, dst=cursor)
+        if self.statements(stmt.body):
+            self.emit(t, "jump", data=loop.start)
+        self.scopes.pop()
+        self.loops.pop()
+        for jump in loop.breaks:
+            jump.data = len(self.code)
 
     def member(self, expr: ast.Member) -> tuple[int, int, str]:
         base = self.expression(expr.base)
@@ -307,6 +356,9 @@ class Lowerer:
             skip.data = len(self.code)
             return dst
         right = self.expression(expr.right)
+        return self.operation(t, op, left, right)
+
+    def operation(self, t: Token, op: str, left: int, right: int) -> int:
         if op in ("==", "!="):
             self.expect_type(t, left, "int", "bool", "str", "float", *self.context.enums)
             self.expect_type(t, right, self.types[left])

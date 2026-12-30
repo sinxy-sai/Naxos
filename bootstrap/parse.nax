@@ -144,6 +144,13 @@ fn block(p: Cursor) -> Node {
 fn statement(p: Cursor) -> Node {
     let t = peek(p);
     let mut stmt = node(t, t.kind, "");
+    if accept(p, "for") {
+        stmt.value = need(p, "name").raw;
+        need(p, "in");
+        child(stmt, expression(p, 1));
+        if accept(p, "..") { child(stmt, expression(p, 1)); }
+        return child(stmt, block(p));
+    }
     if accept(p, "while") || accept(p, "if") {
         child(stmt, expression(p, 1));
         child(stmt, block(p));
@@ -173,11 +180,13 @@ fn statement(p: Cursor) -> Node {
         if peek(p).kind != ";" { child(stmt, expression(p, 1)); }
     } else if !accept(p, "break") && !accept(p, "continue") {
         let e = expression(p, 1);
-        if accept(p, "=") {
+        let op = peek(p).kind;
+        if op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" {
+            take(p);
             if e.tag != "name" && e.tag != "index" && e.tag != "member" {
                 parse_error(p, t, "invalid assignment target");
             }
-            stmt = child(child(node(t, "assign", ""), e), expression(p, 1));
+            stmt = child(child(node(t, "assign", op), e), expression(p, 1));
         } else {
             if e.tag != "call" && e.tag != "vec" && e.tag != "map" {
                 parse_error(p, t, "expected a function call or assignment");

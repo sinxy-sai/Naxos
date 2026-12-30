@@ -63,6 +63,7 @@ class Let(Node):
 @dataclass
 class Assign(Node):
     target: Name | Index | Member
+    op: Token
     value: Expr
 
 
@@ -85,6 +86,14 @@ class While(Node):
 
 
 @dataclass
+class For(Node):
+    name: Token
+    source: Expr
+    stop: Expr | None
+    body: list[Stmt]
+
+
+@dataclass
 class LoopControl(Node):
     pass
 
@@ -94,7 +103,7 @@ class Return(Node):
     value: Expr | None
 
 
-Stmt = Let | Assign | ExprStmt | If | While | LoopControl | Return
+Stmt = Let | Assign | ExprStmt | If | While | For | LoopControl | Return
 
 
 @dataclass
