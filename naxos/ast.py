@@ -103,6 +103,7 @@ class Function(Node):
     result: str
     body: list[Stmt]
     generic: Token | None = None
+    external: bool = False
 
 
 @dataclass

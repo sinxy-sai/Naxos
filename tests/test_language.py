@@ -48,6 +48,8 @@ class FrontendTests(unittest.TestCase):
             ("fn main() {} fn f() -> int { if true { return 1; } }", "not all paths"),
             ("fn main() { print(1) }", "expected ';'"),
             ("fn main() { let x: float = 1; }", "expected float"),
+            ("extern fn ffi_bad(x:str); fn main() {}", "numeric C ABI"),
+            ("extern fn bad(); fn main() {}", "ffi_ name"),
             ("fn main() { let x: Unknown = 1; }", "expected a type"),
             ("fn main() { print(1.0 + 1); }", "expected float"),
             ("fn main() { let x = vec[int](); push(x, true); }", "expected int"),
@@ -182,6 +184,10 @@ class VMTests(unittest.TestCase):
         """
         self.assertEqual(interpret(source), (0, b"254\n", b""))
         self.assertIn(b"call depth limit", interpret(source.replace("254", "255"))[2])
+
+    def test_gc(self):
+        src = "fn main() { let a = vec[str](); push(a, text(42)); collect(); print(a[0]); }"
+        self.assertEqual(interpret(src), (0, b"42\n", b""))
 
     def test_resource_limits(self):
         source = f"fn main() {{ ints({HEAP_LIMIT // 8}); }}"

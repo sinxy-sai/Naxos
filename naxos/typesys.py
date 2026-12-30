@@ -58,8 +58,14 @@ class Types:
             self.validate(t, typ, param)
         if fn.result != "void":
             self.validate(fn.token, fn.result, param)
+        if fn.external:
+            if (not name.startswith("ffi_") or param or fn.result not in ("int", "float", "void")
+                    or any(typ not in ("int", "float") for _, typ in fn.params)):
+                raise Diagnostic(fn.token, "extern requires an ffi_ name and numeric C ABI")
+            if len({t.text for t, _ in fn.params}) != len(fn.params):
+                raise Diagnostic(fn.token, "duplicate external parameter")
         self.functions[name] = fn
-        if not param:
+        if not param and not fn.external:
             self.pending.append((name, fn, ""))
 
     def specialize(self, t: Token, fn: ast.Function, args: list[str]) -> tuple[str, ast.Function]:

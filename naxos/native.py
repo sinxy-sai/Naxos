@@ -40,7 +40,7 @@ class NativeCode:
             passes.run(self.module, builder)
         self.module.verify()
 
-    def jit(self) -> int:
+    def jit(self, argv=(), externals=None) -> int:
         llvm.check_jit_execution()
         # Let ORC choose its JIT memory model. The small code model used for
         # AOT cannot always reach the Windows CRT from the JIT's address.
@@ -52,6 +52,7 @@ class NativeCode:
                 crt = ctypes.CDLL("ucrtbase")
                 for name in (
                     "_setmode", "_read", "_write", "memcpy", "memcmp", "memmove",
+                    "strlen", "fopen", "fclose", "fread", "fwrite", "ferror", "memchr",
                     "memset", "malloc", "calloc", "free",
                 ):
                     address = ctypes.cast(getattr(crt, name), ctypes.c_void_p).value
@@ -65,10 +66,14 @@ class NativeCode:
                     library.import_symbol("__chkstk", address)
             else:
                 library.add_current_process()
+            for name, symbol in (externals or {}).items():
+                library.import_symbol(name, ctypes.cast(symbol, ctypes.c_void_p).value)
             # Keep the tracker alive throughout the native call.
             with library.link(jit, "naxos") as tracker:
-                entry = ctypes.CFUNCTYPE(ctypes.c_int)(tracker["main"])
-                return entry()
+                args = [b"naxos", *(arg.encode() for arg in argv)]
+                array = (ctypes.c_char_p * (len(args) + 1))(*args, None)
+                entry = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_char_p))
+                return entry(tracker["main"])(len(args), array)
 
     def emit(self, kind: str) -> bytes:
         if kind == "llvm":
@@ -79,7 +84,7 @@ class NativeCode:
             return self.machine.emit_object(self.module)
         raise ValueError(kind)
 
-    def build(self, output: Path):
+    def build(self, output: Path, lib: Path | None = None):
         driver = linker()
         output = output.absolute()
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +94,8 @@ class NativeCode:
             obj = Path(folder) / "naxos.o"
             exe = Path(folder) / ("program.exe" if WINDOWS else "program")
             obj.write_bytes(self.emit("obj"))
-            result = subprocess.run([driver, str(obj), "-o", str(exe)], capture_output=True)
+            libraries = [str(lib.resolve(strict=True))] if lib else []
+            result = subprocess.run([driver, str(obj), *libraries, "-o", str(exe)], capture_output=True)
             if result.returncode:
                 message = result.stderr.decode(errors="replace").strip()
                 raise RuntimeError(f"link failed with {driver}\n{message}")

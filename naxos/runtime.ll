@@ -7,55 +7,168 @@ declare ptr @malloc(i64)
 declare void @free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 
-; An arena lives for one invocation of main. Each allocation starts with
-; the previous allocation's address, so slices can safely outlive a call.
+; Non-moving mark/sweep. Every object header stores the list link,
+; charged size, scan flag, mark bit and a worklist link. Only 8 bytes of
+; the header count towards the language's logical allocation budget.
+%block = type { ptr, i64, i1, i1, ptr }
+%frame = type { ptr, i64, [0 x ptr] }
 @head = internal global ptr null
 @used = internal global i64 0
+@roots = internal global ptr null
+@grey = internal global ptr null
 
-define ptr @nx_alloc(i64 %size, i64 %limit) {
+define void @nx_enter(ptr %frame, i64 %count) {
+  %prev = load ptr, ptr @roots
+  store ptr %prev, ptr %frame
+  %np = getelementptr %frame, ptr %frame, i32 0, i32 1
+  store i64 %count, ptr %np
+  store ptr %frame, ptr @roots
+  ret void
+}
+
+define void @nx_leave() {
+  %frame = load ptr, ptr @roots
+  %prev = load ptr, ptr %frame
+  store ptr %prev, ptr @roots
+  ret void
+}
+
+define internal void @nx_mark(ptr %payload) {
 entry:
-  %total = load i64, ptr @used
-  %left = sub i64 %limit, %total
-  %available = sub i64 %left, 8
-  %no_header = icmp ult i64 %left, 8
-  %too_big = icmp ugt i64 %size, %available
-  %full = or i1 %too_big, %no_header
-  br i1 %full, label %fail, label %allocate
+  %null = icmp eq ptr %payload, null
+  br i1 %null, label %done, label %test
+test:
+  %p = getelementptr %block, ptr %payload, i64 -1
+  %bit = getelementptr %block, ptr %p, i32 0, i32 3
+  %seen = load i1, ptr %bit
+  br i1 %seen, label %done, label %mark
+mark:
+  store i1 true, ptr %bit
+  %sp = getelementptr %block, ptr %p, i32 0, i32 2
+  %scan = load i1, ptr %sp
+  br i1 %scan, label %enqueue, label %done
+enqueue:
+  %next = getelementptr %block, ptr %p, i32 0, i32 4
+  %old = load ptr, ptr @grey
+  store ptr %old, ptr %next
+  store ptr %p, ptr @grey
+  br label %done
+done:
+  ret void
+}
 
+define void @nx_collect() {
+entry:
+  %first = load ptr, ptr @roots
+  br label %frames
+frames:
+  %f = phi ptr [ %first, %entry ], [ %prev, %parent ]
+  %end = icmp eq ptr %f, null
+  br i1 %end, label %trace, label %start
+start:
+  %np = getelementptr %frame, ptr %f, i32 0, i32 1
+  %n = load i64, ptr %np
+  br label %roots
+roots:
+  %i = phi i64 [ 0, %start ], [ %next, %root ]
+  %last = icmp eq i64 %i, %n
+  br i1 %last, label %parent, label %root
+root:
+  %addr = getelementptr %frame, ptr %f, i32 0, i32 2, i64 %i
+  %owner = load ptr, ptr %addr
+  call void @nx_mark(ptr %owner)
+  %next = add i64 %i, 1
+  br label %roots
+parent:
+  %prev = load ptr, ptr %f
+  br label %frames
+trace:
+  %p = load ptr, ptr @grey
+  %empty = icmp eq ptr %p, null
+  br i1 %empty, label %sweep, label %scan
+scan:
+  %link = getelementptr %block, ptr %p, i32 0, i32 4
+  %rest = load ptr, ptr %link
+  store ptr %rest, ptr @grey
+  %sizep = getelementptr %block, ptr %p, i32 0, i32 1
+  %size = load i64, ptr %sizep
+  %base = getelementptr %block, ptr %p, i64 1
+  br label %slots
+slots:
+  ; Every scanned slot has one owner pointer at byte 16.
+  %off = phi i64 [ 16, %scan ], [ %inc, %slot ]
+  %done = icmp uge i64 %off, %size
+  br i1 %done, label %trace, label %slot
+slot:
+  %at = getelementptr i8, ptr %base, i64 %off
+  %child = load ptr, ptr %at
+  call void @nx_mark(ptr %child)
+  %inc = add i64 %off, 24
+  br label %slots
+sweep:
+  br label %loop
+loop:
+  %cursor = phi ptr [ @head, %sweep ], [ %cursor, %discard ], [ %obj, %keep ]
+  %obj = load ptr, ptr %cursor
+  %finished = icmp eq ptr %obj, null
+  br i1 %finished, label %exit, label %test
+test:
+  %bit = getelementptr %block, ptr %obj, i32 0, i32 3
+  %live = load i1, ptr %bit
+  br i1 %live, label %keep, label %discard
+keep:
+  store i1 false, ptr %bit
+  br label %loop
+discard:
+  %pred = load ptr, ptr %obj
+  store ptr %pred, ptr %cursor
+  %bytesp = getelementptr %block, ptr %obj, i32 0, i32 1
+  %bytes = load i64, ptr %bytesp
+  %total = load i64, ptr @used
+  %left = sub i64 %total, %bytes
+  store i64 %left, ptr @used
+  call void @free(ptr %obj)
+  br label %loop
+exit:
+  ret void
+}
+
+define ptr @nx_alloc(i64 %size, i64 %limit, i1 %scan) {
+entry:
+  %before = load i64, ptr @used
+  %charge = add i64 %size, 8
+  %request = add i64 %before, %charge
+  %full = icmp ugt i64 %request, %limit
+  br i1 %full, label %collect, label %allocate
+collect:
+  call void @nx_collect()
+  %after = load i64, ptr @used
+  %retry = add i64 %after, %charge
+  %oom = icmp ugt i64 %retry, %limit
+  br i1 %oom, label %fail, label %allocate
 allocate:
-  %bytes = add i64 %size, 8
+  %next = phi i64 [ %request, %entry ], [ %retry, %collect ]
+  %bytes = add i64 %size, 32
   %block = call ptr @calloc(i64 1, i64 %bytes)
   %bad = icmp eq ptr %block, null
   br i1 %bad, label %fail, label %record
-
 record:
   %old = load ptr, ptr @head
   store ptr %old, ptr %block
   store ptr %block, ptr @head
-  %next = add i64 %total, %bytes
+  %sizep = getelementptr %block, ptr %block, i32 0, i32 1
+  store i64 %charge, ptr %sizep
+  %sp = getelementptr %block, ptr %block, i32 0, i32 2
+  store i1 %scan, ptr %sp
   store i64 %next, ptr @used
-  %payload = getelementptr i8, ptr %block, i64 8
+  %payload = getelementptr %block, ptr %block, i64 1
   ret ptr %payload
-
 fail:
   ret ptr null
 }
 
 define void @nx_release() {
-entry:
-  %first = load ptr, ptr @head
-  br label %loop
-loop:
-  %p = phi ptr [ %first, %entry ], [ %prev, %release ]
-  %empty = icmp eq ptr %p, null
-  br i1 %empty, label %done, label %release
-release:
-  %prev = load ptr, ptr %p
-  call void @free(ptr %p)
-  br label %loop
-done:
-  store ptr null, ptr @head
-  store i64 0, ptr @used
+  call void @nx_collect()
   ret void
 }
 
@@ -132,7 +245,7 @@ progress:
   %stop = or i1 %eof, %full
   br i1 %stop, label %allocate, label %loop
 allocate:
-  %block = call ptr @nx_alloc(i64 %next, i64 %heap_limit)
+  %block = call ptr @nx_alloc(i64 %next, i64 %heap_limit, i1 false)
   %null = icmp eq ptr %block, null
   br i1 %null, label %release, label %copy
 copy:
@@ -150,14 +263,15 @@ fail:
   ret {ptr, i64} zeroinitializer
 }
 
-; Vectors and maps share a stable {buffer, length, capacity} header.
-; Each slot holds a 16-byte payload and a reference flag. A map entry
+; Vectors and maps share a stable {capacity, length, buffer} header.
+; Each slot holds a 16-byte payload and a GC owner pointer. A map entry
 ; occupies two slots (key then value). Keys are compared by byte content.
 declare i32 @memcmp(ptr, ptr, i64)
 
 define i64 @nx_find(ptr %obj, ptr %key, i64 %len) {
 entry:
-  %buf = load ptr, ptr %obj
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
   %np = getelementptr i64, ptr %obj, i64 1
   %n = load i64, ptr %np
   br label %loop
@@ -187,9 +301,10 @@ done:
 ; Return the address of a new entry or null on allocation failure.
 define ptr @nx_append(ptr %obj, i64 %stride, i64 %limit) {
 entry:
-  %buf = load ptr, ptr %obj
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
   %np = getelementptr i64, ptr %obj, i64 1
-  %cp = getelementptr i64, ptr %obj, i64 2
+  %cp = getelementptr i64, ptr %obj, i64 0
   %n = load i64, ptr %np
   %cap = load i64, ptr %cp
   %full = icmp eq i64 %n, %cap
@@ -200,12 +315,12 @@ grow:
   %double = mul i64 %cap, 2
   %newcap = select i1 %empty, i64 4, i64 %double
   %bytes = mul i64 %newcap, %stride
-  %new = call ptr @nx_alloc(i64 %bytes, i64 %limit)
+  %new = call ptr @nx_alloc(i64 %bytes, i64 %limit, i1 true)
   %oom = icmp eq ptr %new, null
   br i1 %oom, label %fail, label %copy
 copy:
   call void @llvm.memcpy.p0.p0.i64(ptr %new, ptr %buf, i64 %used, i1 false)
-  store ptr %new, ptr %obj
+  store ptr %new, ptr %bp
   store i64 %newcap, ptr %cp
   br label %append
 append:
@@ -216,4 +331,68 @@ append:
   ret ptr %addr
 fail:
   ret ptr null
+}
+
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @ferror(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare ptr @memchr(ptr, i32, i64)
+
+; Paths may be slices and need not have a terminating NUL.
+define ptr @nx_open(ptr %path, i64 %len, ptr %mode) {
+entry:
+  %nul = call ptr @memchr(ptr %path, i32 0, i64 %len)
+  %valid = icmp eq ptr %nul, null
+  br i1 %valid, label %alloc, label %fail
+alloc:
+  %size = add i64 %len, 1
+  %name = call ptr @calloc(i64 1, i64 %size)
+  %oom = icmp eq ptr %name, null
+  br i1 %oom, label %fail, label %open
+open:
+  call void @llvm.memcpy.p0.p0.i64(ptr %name, ptr %path, i64 %len, i1 false)
+  %f = call ptr @fopen(ptr %name, ptr %mode)
+  call void @free(ptr %name)
+  ret ptr %f
+fail:
+  ret ptr null
+}
+
+define {ptr, i64} @nx_file_read(ptr %f, i64 %limit, i64 %heap) {
+entry:
+  %cap = add i64 %limit, 1
+  %tmp = call ptr @malloc(i64 %cap)
+  %null = icmp eq ptr %tmp, null
+  br i1 %null, label %oom, label %read
+read:
+  %n = call i64 @fread(ptr %tmp, i64 1, i64 %cap, ptr %f)
+  %err = call i32 @ferror(ptr %f)
+  %close = call i32 @fclose(ptr %f)
+  %status = or i32 %err, %close
+  %bad = icmp ne i32 %status, 0
+  br i1 %bad, label %error, label %allocate
+allocate:
+  %overflow = icmp ugt i64 %n, %limit
+  br i1 %overflow, label %release, label %alloc
+alloc:
+  %block = call ptr @nx_alloc(i64 %n, i64 %heap, i1 false)
+  %failed = icmp eq ptr %block, null
+  br i1 %failed, label %release, label %copy
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr %block, ptr %tmp, i64 %n, i1 false)
+  br label %release
+release:
+  %addr = phi ptr [ null, %allocate ], [ null, %alloc ], [ %block, %copy ]
+  call void @free(ptr %tmp)
+  %pair = insertvalue {ptr, i64} undef, ptr %addr, 0
+  %result = insertvalue {ptr, i64} %pair, i64 %n, 1
+  ret {ptr, i64} %result
+error:
+  call void @free(ptr %tmp)
+  ret {ptr, i64} {ptr null, i64 -1}
+oom:
+  call i32 @fclose(ptr %f)
+  ret {ptr, i64} zeroinitializer
 }

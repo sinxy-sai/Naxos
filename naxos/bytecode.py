@@ -23,7 +23,7 @@ class Instruction:
     def __str__(self) -> str:
         result = "" if self.dst is None else f"r{self.dst} = "
         operands = [f"r{i}" for i in self.args]
-        if self.op == "call":
+        if self.op in ("call", "extern"):
             operands.insert(0, self.data)
         elif self.op in ("getfield", "setfield"):
             operands.append(str(self.data))
@@ -49,6 +49,7 @@ class Program:
     path: str
     functions: dict[str, Function]
     enums: set[str]
+    externals: dict[str, tuple[list[str], str]]
 
     def listing(self, debug=False) -> str:
         lines = []

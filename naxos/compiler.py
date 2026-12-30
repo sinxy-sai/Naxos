@@ -20,6 +20,12 @@ BUILTINS = {
     "slice": ((("str",), ("int",), ("int",)), "str"),
     "text": ((("int",),), "str"),
     "read": ((), "str"),
+    "argc": ((), "int"),
+    "arg": ((("int",),), "str"),
+    "read_file": ((("str",),), "str"),
+    "write_file": ((("str",), ("str",)), "void"),
+    "append_file": ((("str",), ("str",)), "void"),
+    "collect": ((), "void"),
 }
 
 
@@ -78,7 +84,9 @@ def compile_project(project: Project) -> Program:
             functions[name] = Lowerer(types, fn, actual).compile(name)
         except Diagnostic as exc:
             project.report(exc)
-    return Program(project.path, functions, set(types.enums))
+    externals = {name: ([typ for _, typ in fn.params], fn.result)
+                 for name, fn in types.functions.items() if fn.external}
+    return Program(project.path, functions, set(types.enums), externals)
 
 
 class Lowerer:
@@ -345,7 +353,7 @@ class Lowerer:
                 name, fn = self.context.specialize(t, fn, [self.types[arg] for arg in args])
             signature = tuple((typ,) for _, typ in fn.params)
             result = fn.result
-            op, data = "call", name
+            op, data = ("extern" if fn.external else "call"), name
         else:
             raise Diagnostic(t, f"unknown function '{name}'")
         if len(args) != len(signature):
