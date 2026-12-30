@@ -1,0 +1,150 @@
+// Translate typed registers to C expressions for Clang. Source identifiers
+// never become C identifiers. All calls use numeric function IDs.
+import "lower.nax";
+
+fn reg_name(id: int) -> str { return "r[" + text(id) + "]"; }
+
+fn arguments(op: Op) -> str {
+    let mut s = "";
+    let mut i = 0;
+    while i < len(op.args) {
+        if i != 0 { s = s + ","; }
+        s = s + reg_name(op.args[i]);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn byte_escape(c: int) -> str {
+    let hex = "0123456789abcdef";
+    let a = c / 16;
+    let b = c % 16;
+    return "\\x" + slice(hex, a, a + 1) + slice(hex, b, b + 1);
+}
+
+fn literal(s: str) -> str {
+    let mut i = 1;
+    let mut out = "STR(\"";
+    while i + 1 < len(s) {
+        let mut c = s[i];
+        if c == 92 {
+            i = i + 1;
+            c = s[i];
+            if c == 110 { c = 10; }
+            if c == 114 { c = 13; }
+            if c == 116 { c = 9; }
+            if c == 48 { c = 0; }
+        }
+        out = out + byte_escape(c);
+        i = i + 1;
+    }
+    return out + "\")";
+}
+
+fn operation(f: Function, op: Op) -> str {
+    let k = op.code;
+    let a = arguments(op);
+    if k == "const" {
+        let t = typ(f, op.dst);
+        if t == "str" { return literal(op.data); }
+        if t == "float" { return "real(" + op.data + ")"; }
+        if op.data == "-9223372036854775808" { return "num(INT64_MIN)"; }
+        return "num(" + op.data + ")";
+    }
+    if k == "copy" { return a; }
+    if k == "call" || k == "record" {
+        let mut args = "NULL";
+        if len(a) > 0 { args = "(V[]){" + a + "}"; }
+        if k == "call" { return "fn" + text(f.mod.ids[op.data]) + "(" + args + ")"; }
+        return "record(" + text(len(op.args)) + "," + args + ")";
+    }
+    if k == "getfield" || k == "setfield" { return k + "(" + a + "," + op.data + ")"; }
+    let mut t = "";
+    if len(op.args) > 0 { t = typ(f, op.args[0]); }
+    if k == "write" || k == "print" {
+        let mut newline = "0";
+        if k == "print" { newline = "1"; }
+        return "out_" + t + "(" + a + "," + newline + ")";
+    }
+    if k == "len" {
+        if dynamic(t) { return "count(" + a + ")"; }
+        return "num(" + a + ".n)";
+    }
+    if k == "load" || k == "store" {
+        let mut prefix = "array_";
+        if t == "str" { prefix = "str_"; }
+        if dynamic(t) { prefix = slice(t, 0, 3) + "_"; }
+        return prefix + k + "(" + a + ")";
+    }
+    if k == "neg" {
+        if t == "float" { return "real(-" + a + ".f)"; }
+        return "num(0 - (uint64_t)" + a + ".i)";
+    }
+    if k == "not" { return "num(!" + a + ".i)"; }
+    if precedence(k) > 0 {
+        let x = reg_name(op.args[0]);
+        let y = reg_name(op.args[1]);
+        if t == "str" { return "num(equal(" + a + ")" + k + "1)"; }
+        if k == "/" || k == "%" {
+            if t == "float" { return "divide_real(" + a + ")"; }
+            if k == "%" { return "remainder_int(" + a + ")"; }
+            return "divide_int(" + a + ")";
+        }
+        if t == "float" {
+            let mut cast = "num";
+            if precedence(k) > 4 { cast = "real"; }
+            return cast + "(" + x + ".f" + k + y + ".f)";
+        }
+        let mut cast = "";
+        if precedence(k) > 4 { cast = "(uint64_t)"; }
+        return "num(" + cast + x + ".i" + k + y + ".i)";
+    }
+    return "op_" + k + "(" + a + ")";
+}
+
+fn instruction(f: Function, op: Op) {
+    let k = op.code;
+    if k == "ret" {
+        if len(op.args) == 0 { print("RETURN(num(0));"); }
+        else { print("RETURN(" + arguments(op) + ");"); }
+    } else if k == "jump" {
+        print("goto L" + op.data + ";");
+    } else if k == "br_false" || k == "br_true" {
+        let mut test = "";
+        if k == "br_false" { test = "!"; }
+        print("if (" + test + arguments(op) + ".i) goto L" + op.data + ";");
+    } else {
+        let expr = operation(f, op);
+        if op.dst < 0 { print(expr + ";"); }
+        else { print("SET(" + text(op.dst) + ", " + expr + ");"); }
+    }
+}
+
+fn emit_c(m: Module) {
+    print("#include \"support.h\"");
+    let mut i = 0;
+    while i < len(m.queue) {
+        print("static V fn" + text(i) + "(V *);");
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(m.queue) {
+        let f = m.queue[i];
+        print("static V fn" + text(i) + "(V *args) {");
+        print("FRAME(" + text(len(f.types) + 1) + ");");
+        let mut j = 0;
+        while j < len(f.decl.kids[1].kids) {
+            print("SET(" + text(j) + ", args[" + text(j) + "]);");
+            j = j + 1;
+        }
+        j = 0;
+        while j < len(f.ops) {
+            write("L" + text(j) + ": ");
+            instruction(f, f.ops[j]);
+            j = j + 1;
+        }
+        print("}");
+        i = i + 1;
+    }
+    print("ENTRY(fn" + text(m.ids["main"]) + ")");
+}

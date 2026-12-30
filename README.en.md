@@ -11,7 +11,7 @@
 
 # Naxos
 
-Naxos is an experimental statically typed programming language. Run the same `.nax` source on a register VM, compile it in memory with LLVM ORC JIT, or build a native executable with LLVM AOT. The compiler is written in Python.
+Naxos is an experimental statically typed programming language. Run the same `.nax` source on a register VM, compile it in memory with LLVM ORC JIT, or build a native executable with LLVM AOT. The default driver is written in Python. An experimental AOT compiler written in Naxos can rebuild itself.
 
 ```naxos
 fn fib(n: int) -> int {
@@ -66,7 +66,11 @@ python -m naxos emit examples/fibonacci.nax --kind asm -o build/fib.s
 python -m naxos emit examples/fibonacci.nax --kind obj -o build/fib.o
 ```
 
-Version 0.1.0 supports single-file programs, signed 64-bit integers, booleans, byte strings, fixed-length integer arrays, recursion, branches and loops. The [experimental lexer](bootstrap/lexer.nax) can tokenize its own source. The full compiler still uses the Python frontend.
+Version 0.1.0 supports single-file programs, signed 64-bit integers, booleans, byte strings, fixed-length integer arrays, recursion, branches and loops.
+
+The development branch adds file imports and local packages, [floating point, structs, enums, generic functions, vectors and maps](examples/types.nax), file and argument APIs, explicit numeric C bindings, garbage collection, diagnostic recovery, debug line tables and incremental builds. Only run trusted sources and shared libraries.
+
+On Linux x86-64 with Clang, build the first compiler with `python -m naxos build bootstrap/compiler.nax -O1 -o build/gen1`. Run `bootstrap/verify.sh build/gen1` to compare LLVM IR and example results across subsequent generations without Python. See the [bootstrap guide](bootstrap/README.md) for the scope of this experimental toolchain.
 
 The [syntax guide](docs/syntax.md), [architecture walkthrough](docs/architecture.md) and [implementation record](docs/requirements.md) are in Chinese. See [contributing](CONTRIBUTING.md) for tests and [the changelog](CHANGELOG.md) for releases.
 

@@ -11,7 +11,7 @@
 
 # Naxos
 
-Naxos 是一门实验性的静态类型编程语言。同一份 `.nax` 程序可以在自制寄存器虚拟机上运行，也可以由 LLVM 即时编译（JIT），或提前编译（AOT）为独立可执行文件。编译器用 Python 编写。
+Naxos 是一门实验性的静态类型编程语言。同一份 `.nax` 程序可以在自制寄存器虚拟机上运行，也可以由 LLVM 即时编译（JIT），或提前编译（AOT）为独立可执行文件。默认工具链用 Python 编写，[实验性自举编译器](bootstrap/README.md) 用 Naxos 编写。
 
 ```naxos
 fn main() {
@@ -78,15 +78,19 @@ python -m naxos emit examples/fibonacci.nax --kind obj -o build/fib.o
 
 ## 语言与自举
 
-0.1.0 支持 64 位整数、布尔值、按字节处理的字符串、定长整数数组、函数、递归、条件分支和循环。当前以单文件程序为主，语法和运行时接口仍会演进。
+发布版 0.1.0 支持单文件程序、整数、布尔值、字节字符串、定长整数数组、函数、递归、分支和循环。以下功能需要从开发版源码运行。
 
-[自举实验中的词法分析器](bootstrap/lexer.nax) 已用 Naxos 实现，可以读取自己的源码。复制下面的命令，可以观察它怎样将一行程序拆成词法单元。
+- [模块与工具](docs/syntax.md#10-多文件与本地包)支持相对路径导入、基于本地目录的包清单、多错误检查、调试行表和增量构建。
+- [类型示例](examples/types.nax)演示浮点数、结构体、枚举、泛型函数、动态数组和字符串键映射。
+- [运行时](docs/syntax.md#12-程序参数文件与原生接口)支持垃圾回收、文件读写、命令行参数和显式加载的 C 数值函数。程序拥有当前用户的文件权限，请只运行可信代码和共享库。
 
-```powershell
-'fn main() { print(42); }' | .\naxos.cmd run bootstrap\lexer.nax
+```sh
+python -m naxos run examples/types.nax
+python -m naxos run bootstrap/parser.nax < examples/hello.nax
+python -m naxos build bootstrap/compiler.nax -O1 -o build/gen1
 ```
 
-完整编译器仍由 Python 实现。[语法手册](docs/syntax.md) 介绍如何写程序，[内核架构](docs/architecture.md) 用 Mermaid 图说明一条指令如何执行，[功能需求与实现记录](docs/requirements.md) 列出运行边界和后续自举计划。
+Linux x86-64 上安装 Clang 后，执行 `bootstrap/verify.sh build/gen1`，用 Naxos 编译器连续编译自身，对照第二、三代的 LLVM IR 和样例结果。详见[自举步骤与边界](bootstrap/README.md)、[内核架构](docs/architecture.md)和[实现记录](docs/requirements.md)。
 
 ## 测试与贡献
 

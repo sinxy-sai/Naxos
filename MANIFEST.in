@@ -1,6 +1,6 @@
 include README.en.md CHANGELOG.md CONTRIBUTING.md naxos.cmd requirements.txt
 recursive-include assets/brand *.svg
-recursive-include bootstrap *.nax
+recursive-include bootstrap *.nax *.h *.sh *.md
 recursive-include examples *.nax
 recursive-include docs *.md *.svg
 recursive-include tests *.py
