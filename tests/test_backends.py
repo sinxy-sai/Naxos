@@ -356,6 +356,41 @@ class BackendTests(unittest.TestCase):
             self.assertIn(b"lib.nax:1:", err)
             self.assertIn(error, err)
 
+    def test_dependency_lock(self):
+        self.src.write_text('import "@lib/api.nax"; fn main() { print(answer()); }')
+        manifest = self.tmp / "naxos.json"
+        manifest.write_text('{"dependencies":{"lib":"vendor"}}')
+        lib = self.tmp / "vendor"
+        lib.mkdir()
+        (lib / "api.nax").write_text('import "value.nax"; fn answer() -> int { return value(); }')
+        dep = lib / "value.nax"
+        dep.write_text("fn value() -> int { return 42; }")
+        lock = self.src.with_suffix(".nax.lock")
+        self.assertIn(b"cannot read dependency lock", invoke("check", self.src, "--locked")[2])
+        self.assertEqual(invoke("pkg", "lock", self.src)[0], 0)
+        saved = lock.read_bytes()
+        self.assertIn(b"vendor/value.nax", saved)
+        self.assertNotIn(str(self.tmp).encode(), saved)
+        self.src.write_text('import "@lib/api.nax"; fn main() { print(answer() + 1); }')
+        for mode in MODES:
+            self.assertEqual(invoke("run", self.src, "--locked", "--mode", mode), (0, b"43\n", b""))
+        self.assertEqual(invoke("pkg", "lock", self.src)[0], 0)
+        self.assertEqual(lock.read_bytes(), saved)
+        self.assertEqual(invoke("emit", self.src, "-o", lock)[0], 1)
+        dep.write_text("fn value() -> int { return 43; }")
+        for command in ("run", "build", "check", "emit"):
+            status, out, err = invoke(command, self.src, "--locked")
+            self.assertEqual((status, out), (1, b""))
+            self.assertIn(b"vendor/value.nax", err)
+        self.assertEqual(lock.read_bytes(), saved)
+        self.assertEqual(invoke("pkg", "lock", self.src)[0], 0)
+        self.assertEqual(invoke("run", self.src, "--locked"), (0, b"44\n", b""))
+        lib.rename(self.tmp / "alternate")
+        manifest.write_text('{"dependencies":{"lib":"alternate"}}')
+        self.assertIn(b"lock mismatch", invoke("check", self.src, "--locked")[2])
+        lock.write_text("garbage")
+        self.assertIn(b"cannot read dependency lock", invoke("check", self.src, "--locked")[2])
+
     def test_debug_and_incremental(self):
         self.src.write_text('import "foo.nax"; fn main() { foo(); }')
         lib = self.tmp / "foo.nax"

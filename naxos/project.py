@@ -12,6 +12,7 @@ class Project:
     def __init__(self, path: str, *, recover=False):
         self.path = path
         self.sources: dict[str, str] = {}
+        self.imports: dict[str, dict[str, Path]] = {}
         self.errors: list[Diagnostic] = []
         self.recover = recover
         self.active: set[Path] = set()
@@ -41,6 +42,7 @@ class Project:
                     continue
                 try:
                     child = resolve(file.parent, item.path)
+                    self.imports.setdefault(path, {})[item.path] = child
                     if child in self.active:
                         raise ValueError("cyclic import")
                     if child not in self.loaded:

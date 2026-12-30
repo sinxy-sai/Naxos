@@ -25,6 +25,8 @@ def arguments() -> argparse.ArgumentParser:
     actions = pkg.add_subparsers(dest="action", required=True)
     actions.add_parser("init")
     actions.add_parser("list")
+    lock = actions.add_parser("lock", help="pin resolved imports for an entry file")
+    lock.add_argument("source", type=Path, metavar="FILE.nax")
     actions.add_parser("remove").add_argument("name")
     add = actions.add_parser("add")
     add.add_argument("name")
@@ -38,6 +40,7 @@ def arguments() -> argparse.ArgumentParser:
     emit.add_argument("--kind", choices=("bytecode", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit):
         cmd.add_argument("source", type=Path, metavar="FILE.nax")
+        cmd.add_argument("--locked", action="store_true", help="require matching FILE.nax.lock")
     for cmd in (run, build):
         cmd.add_argument("--lib", type=Path, help="trusted shared library for extern functions")
     for cmd in (run, build, emit):
@@ -59,7 +62,7 @@ def native(program, opt, debug=False):
 
 
 def dispatch(args) -> int:
-    if args.command == "pkg":
+    if args.command == "pkg" and args.action != "lock":
         packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None))
         return 0
     path = args.source
@@ -75,6 +78,14 @@ def dispatch(args) -> int:
         for exc in project.errors:
             print(exc.render(exc.token.path, project.sources[exc.token.path]), file=sys.stderr)
         return 1
+    if args.command == "pkg" or args.locked:
+        lock = path.with_suffix(".nax.lock")
+        snapshot = packages.snapshot(path, project.sources, project.imports)
+        if args.command == "pkg":
+            packages.write_lock(lock, snapshot)
+            print(lock)
+            return 0
+        packages.verify_lock(lock, snapshot)
     if args.command == "check":
         print(f"{path}: OK")
         return 0
@@ -97,6 +108,8 @@ def dispatch(args) -> int:
         output = output or path.with_suffix(EXE)
         if EXE and not output.suffix:
             output = output.with_suffix(EXE)
+    if output and output.resolve().name.lower().endswith(".nax.lock"):
+        raise ValueError("refusing to overwrite a Naxos dependency lock")
     if output and (output.suffix.lower() == ".nax" or output.resolve() == path.resolve()
                    or (output.exists() and any(output.samefile(src) for src in project.sources))):
         raise ValueError("refusing to overwrite a Naxos source file")
