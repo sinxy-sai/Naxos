@@ -15,13 +15,6 @@ fn arguments(op: Op) -> str {
     return s;
 }
 
-fn byte_escape(c: int) -> str {
-    let hex = "0123456789abcdef";
-    let a = c / 16;
-    let b = c % 16;
-    return "\\x" + slice(hex, a, a + 1) + slice(hex, b, b + 1);
-}
-
 fn literal(s: str) -> str {
     let mut i = 1;
     let mut out = "STR(\"";
@@ -145,6 +138,11 @@ fn operation(f: Function, op: Op) -> str {
 
 fn instruction(f: Function, op: Op) {
     let k = op.code;
+    // Update before potentially failing operations, including calls (depth limit).
+    if k == "call" || k == "/" || k == "%" || k == "load" || k == "store" ||
+       k == "record" || k == "container" || k == "concat" || builtin(k) {
+        write("site(file," + text(op.tok.line) + "," + text(op.tok.column) + "); ");
+    }
     if k == "ret" {
         if len(op.args) == 0 { print("RETURN(num(0));"); }
         else { print("RETURN(" + arguments(op) + ");"); }
@@ -175,6 +173,9 @@ fn emit_c(m: Module) {
     while i < len(m.queue) {
         let f = m.queue[i];
         print("static V fn" + text(i) + "(V *args) {");
+        write("static const char file[] = \"");
+        for c in m.paths[f.decl.value] { write(byte_escape(c)); }
+        print("\";");
         print("FRAME(" + text(len(f.types) + 1) + ");");
         let mut j = 0;
         while j < len(f.decl.kids[1].kids) {

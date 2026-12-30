@@ -182,11 +182,11 @@ fn statement(p: Cursor) -> Node {
         let e = expression(p, 1);
         let op = peek(p).kind;
         if op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" {
-            take(p);
+            let operator = take(p);
             if e.tag != "name" && e.tag != "index" && e.tag != "member" {
                 parse_error(p, t, "invalid assignment target");
             }
-            stmt = child(child(node(t, "assign", op), e), expression(p, 1));
+            stmt = child(child(node(operator, "assign", op), e), expression(p, 1));
         } else {
             if e.tag != "call" && e.tag != "vec" && e.tag != "map" {
                 parse_error(p, t, "expected a function call or assignment");
@@ -270,7 +270,7 @@ fn declaration(p: Cursor) -> Node {
 
 fn parse(s: str) -> Node {
     let tokens = scan(s);
-    let root = node(Tok(0, "", ""), "program", "");
+    let root = node(token(0, "", ""), "program", "");
     if len(tokens) == 0 {
         root.tag = "error";
         return root;
