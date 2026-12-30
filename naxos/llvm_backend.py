@@ -68,7 +68,13 @@ class Module:
         self.io_adapters()
 
         for name, (params, result) in program.externals.items():
-            self.declare(name, TYPES[result], *(TYPES[typ] for typ in params))
+            args = []
+            for typ in params:
+                if typ == "str":
+                    args.extend((PTR, I64))
+                else:
+                    args.append(I32 if typ == "bool" else TYPES[typ])
+            self.declare(name, I32 if result == "bool" else TYPES[result], *args)
         self.functions = {}
         for fn in program.functions.values():
             params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
@@ -363,7 +369,15 @@ class FunctionEmitter:
                 equal = b.and_(same, b.icmp_signed("==", cmp, I32(0)))
                 return equal if op == "==" else b.not_(equal)
             case "extern":
-                return self.runtime(data, *values)
+                params, result = self.module.program.externals[data]
+                args = []
+                for typ, value in zip(params, values):
+                    if typ == "str":
+                        args.extend(self.unpack(value))
+                    else:
+                        args.append(b.zext(value, I32) if typ == "bool" else value)
+                raw = self.runtime(data, *args)
+                return b.icmp_unsigned("!=", raw, I32(0)) if result == "bool" else raw
             case "call":
                 depth = self.func.args[0]
                 self.guard(inst, b.icmp_unsigned(">=", depth, I32(MAX_DEPTH)),

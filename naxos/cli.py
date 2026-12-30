@@ -101,7 +101,11 @@ def dispatch(args) -> int:
         with TemporaryDirectory() as folder:
             exe = Path(folder) / ("program" + EXE)
             code.build(exe, args.lib)
-            return subprocess.run([str(exe), *args.argv]).returncode
+            env = None
+            if os.name == "nt" and args.lib:
+                env = os.environ.copy()
+                env["PATH"] = str(args.lib.resolve().parent) + os.pathsep + env.get("PATH", "")
+            return subprocess.run([str(exe), *args.argv], env=env).returncode
 
     output = args.output
     if args.command == "build":

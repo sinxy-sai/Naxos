@@ -82,7 +82,7 @@ python -m naxos emit examples/fibonacci.nax --kind obj -o build/fib.o
 
 - [模块与工具](docs/syntax.md#10-多文件与本地包)支持相对路径导入、基于本地目录的包清单、多错误检查、调试行表和增量构建。
 - [类型示例](examples/types.nax)演示浮点数、结构体、枚举、泛型函数、动态数组和字符串键映射。
-- [运行时](docs/syntax.md#12-程序参数文件与原生接口)支持垃圾回收、文件读写、命令行参数和显式加载的 C 数值函数。程序拥有当前用户的文件权限，请只运行可信代码和共享库。
+- [运行时](docs/syntax.md#12-程序参数文件与原生接口)支持垃圾回收、文件读写、命令行参数和显式加载的 C 函数。程序拥有当前用户的文件权限，请只运行可信代码和共享库。
 
 ```sh
 python -m naxos run examples/types.nax

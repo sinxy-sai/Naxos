@@ -120,8 +120,6 @@ fn load_module(m: Module, path: str, entry: bool) {
             problem(m, path, d, "duplicate definition " + name);
         } else if name == "main" && !entry {
             problem(m, path, d, "main must be in the entry file");
-        } else if d.tag == "extern" {
-            problem(m, path, d, "extern requires the Python driver");
         } else {
             push(m.declarations, d);
             m.decls[name] = d;
@@ -151,6 +149,22 @@ fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
     return has(generic, t) || known(m, t);
 }
 
+fn check_external(m: Module, path: str, d: Node) {
+    let result = d.kids[2].value;
+    if !starts(d.value, "ffi_") || len(d.kids[0].kids) != 0 ||
+       (result != "void" && result != "int" && result != "float" && result != "bool") {
+        problem(m, path, d, "invalid external declaration");
+    }
+    let names = map[bool]();
+    for field in d.kids[1].kids {
+        let t = field.kids[0].value;
+        if has(names, field.value) || (t != "int" && t != "float" && t != "str" && t != "bool") {
+            problem(m, path, field, "invalid external parameter");
+        }
+        names[field.value] = true;
+    }
+}
+
 fn validate_signatures(m: Module) {
     let mut i = 0;
     while i < len(m.declarations) && !m.bad {
@@ -158,6 +172,10 @@ fn validate_signatures(m: Module) {
         i = i + 1;
         if d.tag == "enum" { continue; }
         let path = m.paths[d.value];
+        if d.tag == "extern" {
+            check_external(m, path, d);
+            continue;
+        }
         let mut fields = d.kids[0].kids;
         let generic = map[bool]();
         if d.tag == "fn" {
@@ -314,14 +332,15 @@ fn call(f: Function, n: Node) -> int {
     let d = m.decls[name];
     if d.tag == "enum" { return reject(f, n, "cannot call enum"); }
     let mut params = d.kids[0].kids;
-    if d.tag == "fn" { params = d.kids[1].kids; }
+    if d.tag != "struct" { params = d.kids[1].kids; }
     if len(params) != len(args) { return reject(f, n, "wrong argument count"); }
-    if d.tag == "struct" {
+    if d.tag == "struct" || d.tag == "extern" {
         i = 0;
         while i < len(args) {
             require(f, n, args[i], params[i].kids[0].value);
             i = i + 1;
         }
+        if d.tag == "extern" { return produce(f, "extern", d.kids[2].value, args, name); }
         return produce(f, "record", name, args, "");
     }
     let mut key = name;
@@ -685,6 +704,13 @@ fn compile(path: str) -> Module {
 
 // Each row ends with the literal or jump target so raw tabs are preserved.
 fn bytecode(m: Module) {
+    for d in m.declarations {
+        if d.tag == "extern" {
+            write("foreign\t" + d.value + "\t" + d.kids[2].value);
+            for param in d.kids[1].kids { write("\t" + param.kids[0].value); }
+            print("");
+        }
+    }
     let mut i = 0;
     while i < len(m.queue) {
         let f = m.queue[i];

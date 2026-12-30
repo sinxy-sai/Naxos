@@ -1,5 +1,5 @@
-// Translate typed registers to C expressions for Clang. Source identifiers
-// never become C identifiers. All calls use numeric function IDs.
+// Translate typed registers to C expressions for Clang. Only validated
+// external names cross the C boundary. Internal calls use numeric IDs.
 import "lower.nax";
 
 fn reg_name(id: int) -> str { return "r[" + text(id) + "]"; }
@@ -41,6 +41,46 @@ fn literal(s: str) -> str {
     return out + "\")";
 }
 
+fn c_type(t: str) -> str {
+    if t == "float" { return "double"; }
+    if t == "int" { return "int64_t"; }
+    if t == "bool" { return "int32_t"; }
+    if t == "str" { return "const uint8_t *,int64_t"; }
+    return "void";
+}
+
+fn declare_external(d: Node) {
+    print("#ifndef NX_LINK_FFI");
+    print("#error extern requires --lib PATH");
+    print("#endif");
+    write("extern " + c_type(d.kids[2].value) + " " + d.value + "(");
+    let fields = d.kids[1].kids;
+    if len(fields) == 0 { write("void"); }
+    for i in 0..len(fields) {
+        if i > 0 { write(","); }
+        write(c_type(fields[i].kids[0].value));
+    }
+    print(");");
+}
+
+fn external_call(f: Function, op: Op) -> str {
+    let mut expr = op.data + "(";
+    for i in 0..len(op.args) {
+        if i > 0 { expr += ","; }
+        let t = typ(f, op.args[i]);
+        let r = reg_name(op.args[i]);
+        if t == "str" { expr += r + ".p," + r + ".n"; }
+        else if t == "float" { expr += r + ".f"; }
+        else { expr += r + ".i"; }
+    }
+    expr += ")";
+    let result = typ(f, op.dst);
+    if result == "float" { return "real(" + expr + ")"; }
+    if result == "bool" { return "num(" + expr + " != 0)"; }
+    if result == "int" { return "num(" + expr + ")"; }
+    return expr;
+}
+
 fn operation(f: Function, op: Op) -> str {
     let k = op.code;
     let a = arguments(op);
@@ -52,6 +92,7 @@ fn operation(f: Function, op: Op) -> str {
         return "num(" + op.data + ")";
     }
     if k == "copy" { return a; }
+    if k == "extern" { return external_call(f, op); }
     if k == "call" || k == "record" {
         let mut args = "NULL";
         if len(a) > 0 { args = "(V[]){" + a + "}"; }
@@ -122,6 +163,9 @@ fn instruction(f: Function, op: Op) {
 
 fn emit_c(m: Module) {
     print("#include \"support.h\"");
+    for d in m.declarations {
+        if d.tag == "extern" { declare_external(d); }
+    }
     let mut i = 0;
     while i < len(m.queue) {
         print("static V fn" + text(i) + "(V *);");
