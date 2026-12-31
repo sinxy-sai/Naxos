@@ -1,13 +1,14 @@
 import "emit.nax";
 
 fn main() -> int {
-    if argc() != 2 || (arg(0) != "check" && arg(0) != "bytecode" && arg(0) != "c") {
+    let bridge = argc() == 3 && arg(0) == "bridge";
+    if !bridge && (argc() != 2 || (arg(0) != "check" && arg(0) != "bytecode" && arg(0) != "c")) {
         print("usage: naxc check|bytecode|c FILE.nax");
         return 1;
     }
     let m = compile(arg(1));
     if m.bad { return 1; }
-    if arg(0) == "bytecode" { bytecode(m); }
+    if bridge || arg(0) == "bytecode" { bytecode(m); }
     if arg(0) == "c" { emit_c(m); }
     return 0;
 }

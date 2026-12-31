@@ -349,3 +349,7 @@ remove(m,key) 返回是否删除。for key in m 按插入顺序遍历，进入�
 ### 字节码优化与模块级增量构建
 
 -O1 及以上在字节码阶段折叠整数与布尔常量、简化分支并移除不可达指令，-O0 保留原始清单。build --incremental 将目标文件与校验信息保存在产物旁的 .nax-objects 目录中。缓存键覆盖模块的类型化指令、调用签名、工具链与选项，命中时打印 reuse。仅使用可信的本地构建目录。外部库仍禁用缓存。
+
+### 自举前端接入完整工具链
+
+check、run、emit、build、test、pkg lock 均接受 --bootstrap COMPILER。仅传入可信的本机编译器。共享驱动处理本地包与锁文件，Naxos 前端生成寄存器指令，两种前端共用 VM、LLVM、调试行表、优化和模块缓存。独立自举链的边界见 bootstrap/README.md。

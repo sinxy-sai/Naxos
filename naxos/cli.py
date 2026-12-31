@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .compiler import compile_project
 from .project import Project
-from . import packages, incremental, ffi, optimizer
+from . import packages, incremental, ffi, optimizer, bootstrap
 from .lexer import Diagnostic
 from .vm import execute
 
@@ -41,6 +41,9 @@ def arguments() -> argparse.ArgumentParser:
     build.add_argument("--incremental", action="store_true", help="reuse unchanged executable")
     emit = commands.add_parser("emit", help="inspect bytecode or LLVM output")
     emit.add_argument("--kind", choices=("bytecode", "llvm", "asm", "obj"), default="bytecode")
+    for cmd in (check, run, build, emit, lock, test):
+        cmd.add_argument("--bootstrap", type=Path, metavar="COMPILER",
+                         help="use a trusted self-hosted compiler for typed bytecode")
     for cmd in (check, run, build, emit):
         cmd.add_argument("source", type=Path, metavar="FILE.nax")
         cmd.add_argument("--locked", action="store_true", help="require matching FILE.nax.lock")
@@ -64,7 +67,7 @@ def native(program, opt, debug=False):
     return NativeCode(program, opt, debug)
 
 
-def run_tests(path, mode):
+def run_tests(path, mode, compiler=None):
     files = sorted(path.rglob("*_test.nax")) if path.is_dir() else [path]
     failed = 0
     total = 0
@@ -91,7 +94,7 @@ def run_tests(path, mode):
             wrapper = "\nfn main() -> int { if " + name + "() { return 0; } return 1; }"
             status = dispatch(argparse.Namespace(command="run", source=file, mode=mode,
                                                  locked=False, lib=None, O=1, argv=[],
-                                                 test_source=source + wrapper))
+                                                 bootstrap=compiler, test_source=source + wrapper))
             print(f"{file} {name} {'FAIL' if status else 'ok'}", flush=True)
             failed += int(bool(status))
     print(f"{total} tests, {failed} failures")
@@ -100,7 +103,7 @@ def run_tests(path, mode):
 
 def dispatch(args) -> int:
     if args.command == "test":
-        return run_tests(args.source, args.mode)
+        return run_tests(args.source, args.mode, args.bootstrap)
     if args.command == "pkg" and args.action != "lock":
         packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None))
         return 0
@@ -109,9 +112,22 @@ def dispatch(args) -> int:
         raise ValueError("source file must have the .nax extension")
     project = Project(str(path), recover=args.command == "check")
     try:
-        source = getattr(args, "test_source", None)
-        project.load(source or path.read_text("utf-8-sig"), str(path), imports=True)
-        program = compile_project(project)
+        source = getattr(args, "test_source", None) or path.read_text("utf-8-sig")
+        if args.bootstrap:
+            try:
+                program = bootstrap.compile_with(args.bootstrap, project, source)
+            except ValueError:
+                if not project.recover:
+                    raise
+                # Recover additional diagnostics only on rejected input.
+                project = Project(str(path), recover=True)
+                project.load(source, str(path), imports=True)
+                compile_project(project)
+                if not project.errors:
+                    raise
+        else:
+            project.load(source, str(path), imports=True)
+            program = compile_project(project)
     except Diagnostic as exc:
         project.errors.append(exc)
     if project.errors:
@@ -163,6 +179,9 @@ def dispatch(args) -> int:
         key = None
         if args.incremental and not args.lib:
             key = incremental.fingerprint(project.sources, args.O, args.debug)
+            if args.bootstrap:
+                from hashlib import sha256
+                key += sha256(args.bootstrap.read_bytes()).hexdigest()
             if incremental.stamp(output, key):
                 print(f"{output}: up to date")
                 return 0

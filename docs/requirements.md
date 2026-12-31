@@ -158,3 +158,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 映射删除和遍历、UTF-8 长度与数值转换。见语法手册与 tests/test_features.py。
 - 基础标准库与测试框架。见语法手册与 tests/test_features.py。
 - 字节码优化与模块级增量构建。见语法手册与 tests/test_features.py。
+- 自举前端接入完整工具链。见语法手册与 tests/test_features.py。
