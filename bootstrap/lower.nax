@@ -91,7 +91,7 @@ fn floating(t:str) -> bool { return t == "float" || t == "f32" || t == "f64"; }
 
 fn builtin(s: str) -> bool {
     if integral(s) || floating(s) { return true; }
-    return s == "byte_str" || s == "stringify" || s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
+    return s == "attempt" || s == "trace_calls" || s == "byte_str" || s == "stringify" || s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
            s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
            s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
@@ -507,6 +507,7 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
         let t = typ(f, args[0]);
         if (op == "print" || op == "write") &&
            (integral(t) || t == "str" || t == "bool" || floating(t)) { return "void"; }
+        if op == "trace_calls" && t == "bool" { return "void"; }
         if op == "rune_count" && t == "str" { return "int"; }
         if op == "to_float" && t == "int" { return "float"; }
         if op == "to_int" && t == "float" { return "int"; }
@@ -613,6 +614,16 @@ fn call(f: Function, n: Node) -> int {
             push(values, args[j]);
         }
         return produce(f, n, "invoke", types[0], values, "");
+    }
+    if name == "attempt" {
+        if len(args) != 1 || head(typ(f,args[0])) != "fn" { return reject(f,n,"expected callback"); }
+        let sig = arguments_of(typ(f,args[0]));
+        if len(sig) != 1 || sig[0] == "void" { return reject(f,n,"expected fn()->T"); }
+        let tag = produce(f,n,"const","int",vec[int](),"1");
+        let err = produce(f,n,"const","str",vec[int](),"\"call depth limit exceeded\"");
+        let box = produce(f,n,"record","Result[" + sig[0] + ",str]",two(tag,err),"");
+        emit(f,n,"attempt",-1,two(args[0],box),"");
+        return box;
     }
     if name == "slice" && len(args) == 3 && typ(f,args[0]) != "str" {
         let t = typ(f,args[0]);

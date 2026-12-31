@@ -414,3 +414,7 @@ std/collections.nax 提供有序 Map<K,V>、Set<K> 和双栈 Queue<T>。构造�
 ### 字符、UTF-8 与插值
 
 单引号字符如 '中' 的类型为 char。stringify 可将 char、int 和 str 转成字符串。f"你好 {name}" 插入同一作用域的变量。std/unicode.nax 提供严格 UTF-8 encode 和 decode，错误返回 None。byte_str 取参数低八位构造原始字节。
+
+### 捕获运行时错误和追踪调用点
+
+attempt 接收无参数且有返回值的函数，成功得到 Ok(value)，运行时错误得到 Err(reason)。它可以嵌套，保留之前发生的写操作。trace_calls(true) 让未捕获错误按调用顺序从内向外列出源码位置。编译错误、外部库进程崩溃与捕获前的分配失败不在保护范围。

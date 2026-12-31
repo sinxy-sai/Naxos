@@ -117,8 +117,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
         if used > HEAP_LIMIT:
             raise Fault("heap limit exceeded")
 
-    try:
-        while True:
+    handlers = []
+    tracing = False
+    while True:
+        try:
             frame = stack[-1]
             inst = frame.fn.code[frame.pc]
             frame.pc += 1
@@ -199,6 +201,16 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = frame.environment[data]
                 case "address":
                     result = data
+                case "trace_calls":
+                    tracing = a
+                    continue
+                case "attempt":
+                    if len(stack) < MAX_DEPTH:
+                        handlers.append((len(stack), b))
+                        child = Frame.enter(program.functions[a[0]], [], None)
+                        child.environment = a
+                        stack.append(child)
+                    continue
                 case "call" | "invoke":
                     if len(stack) >= MAX_DEPTH:
                         raise Fault("call depth limit exceeded")
@@ -217,7 +229,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                         if session is not None:
                             session.update(pc=frame.pc - 1, registers=frame.registers)
                         return (a or 0) & 255
-                    if frame.destination is not None:
+                    if handlers and handlers[-1][0] == len(stack):
+                        _, box = handlers.pop()
+                        box[:] = [0, a]
+                    elif frame.destination is not None:
                         stack[-1].registers[frame.destination] = a
                     continue
                 case "len":
@@ -364,6 +379,15 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
             elif target == "f32":
                 result = c_float(result).value
             regs[inst.dst] = result
-    except Fault as e:
-        stderr.write((program.error(inst.token, str(e)) + "\n").encode())
-        return RUNTIME_ERROR
+        except Fault as e:
+            if handlers:
+                depth, box = handlers.pop()
+                del stack[depth:]
+                box[:] = [1, str(e).encode()]
+                continue
+            stderr.write((program.error(inst.token, str(e)) + "\n").encode())
+            if tracing:
+                for caller in reversed(stack[:-1]):
+                    t = caller.fn.code[caller.pc-1].token
+                    stderr.write(f"  at {t.path or program.path}:{t.line}:{t.column}\n".encode())
+            return RUNTIME_ERROR

@@ -34,6 +34,8 @@ BUILTINS = {
     "read_file": ((("str",),), "str"),
     "write_file": ((("str",), ("str",)), "void"),
     "append_file": ((("str",), ("str",)), "void"),
+    "trace_calls": ((("bool",),), "void"),
+    "attempt": (((),), "void"),
     "collect": ((), "void"),
 }
 
@@ -696,6 +698,18 @@ class Lowerer:
                 self.emit(t, "invoke", callback, *args)
                 return None
             return self.value(t, "invoke", result, callback, *args)
+        if name == "attempt":
+            if len(args) != 1:
+                raise Diagnostic(t, "attempt expects one callback")
+            kind, sig = parts(self.types[args[0]])
+            if kind != "fn" or len(sig) != 1 or sig[0] == "void":
+                raise Diagnostic(t, "expected fn()->T returning a value")
+            result = self.context.validate(t, "Result[" + sig[0] + ",str]")
+            tag = self.value(t, "const", "int", data=1)
+            err = self.value(t, "const", "str", data=b"call depth limit exceeded")
+            box = self.value(t, "record", result, tag, err)
+            self.emit(t, "attempt", args[0], box)
+            return box
         if name in ("print", "write") and len(args) == 1 and self.types[args[0]] == "char":
             args[0] = self.value(t, "copy", "str", args[0])
         if name == "stringify" and len(args) == 1:

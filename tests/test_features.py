@@ -421,3 +421,24 @@ class FeatureTests(unittest.TestCase):
             }
         """, "x中=42!\ntrue\n128512\n😀\n0\n".encode())
         self.reject("fn main(){ let x:char='ab'; }")
+
+    def test_attempt(self):
+        self.compare("""
+            fn bad()->int { return 1/0; }
+            fn nested()->int {
+                match attempt(bad) { Ok(n)=>{return n;} Err(e)=>{print(e);} }
+                collect();
+                return 7;
+            }
+            fn main(){
+                match attempt(nested) { Ok(n)=>{print(n);} Err(e)=>{print(e);} }
+                match attempt(fn()->str{return read_file("");}) { Err(e)=>{print(e);} _=>{} }
+                print(1);
+            }
+        """, b"division by zero\n7\nfile read error\n1\n")
+        self.reject("fn main(){attempt(fn(){});}")
+        self.src.write_text("fn bad(){print(1/0);}\nfn main(){trace_calls(true);bad();}")
+        for mode in MODES:
+            code, out, err = invoke("run", self.src, "--mode", mode)
+            self.assertEqual(code, 70)
+            self.assertIn(b"  at " + str(self.src).encode() + b":2:", err)
