@@ -450,3 +450,7 @@ emit --kind ssa 输出带类型的 SSA、基本块边及活跃寄存器。先移
 ### GC 活跃根与资源配置
 
 VM 收集时只计入当前指令活跃的根，LLVM 生成的程序在最后一次使用后清除影子栈槽。run、build、emit 接受 --heap-limit、--input-limit（字节）和 --max-depth（帧数）。默认 64 MiB、8 MiB 和 256 帧。这些是语言运行时的逻辑限制，原生调用还受系统栈大小约束。
+
+### 独立字节码 NXB v1
+
+emit demo.nax --kind nxb -o demo.nxb 生成带版本和 SHA-256 完整性校验的程序，run demo.nxb 在 VM 中直接运行，保留类型、资源上限和源位置。加载时检查指令、寄存器、跳转、入口与初始化。只运行可信程序，校验和不能认证作者，VM 仍可访问文件系统。v1 不载入外部库。

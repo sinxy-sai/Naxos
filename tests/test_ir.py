@@ -75,3 +75,24 @@ class IRTests(unittest.TestCase):
                 self.assertIn(b"call depth", invoke(*cmd,"--max-depth","1")[2])
             src.write_text("fn main(){print(read());}")
             self.assertIn(b"input limit", invoke("run",src,"--input-limit","2",data=b"123")[2])
+
+    def test_image(self):
+        from naxos import image
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from tests.test_backends import invoke
+        with TemporaryDirectory() as folder:
+            src = Path(folder)/"portable.nax"
+            out = src.with_suffix(".nxb")
+            src.write_text('fn main(){let s="x";print(s+arg(0));}')
+            self.assertEqual(invoke("emit",src,"--kind","nxb","-o",out)[0], 0)
+            src.unlink()
+            self.assertEqual(invoke("run",out,"--","yz"), (0,b"xyz\n",b""))
+            raw = out.read_bytes()
+            for bad in [raw[:-1], b"bad", raw[:4]+b"\x02"+raw[5:]]:
+                with self.assertRaises(ValueError):
+                    image.loads(bad)
+            p = image.loads(raw)
+            p.functions["main"].code[0].dst = 10000
+            with self.assertRaises(ValueError):
+                image.loads(image.dumps(p))
