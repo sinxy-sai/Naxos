@@ -63,3 +63,22 @@ class HostTests(unittest.TestCase):
             }
             fn main(){work();}
         """, b"true\nfalse\n\0b\n3\n1\ntrue\n", self.folder)
+
+    def test_loopback(self):
+        self.compare(r"""
+            import "std/net.nax" as net;
+            fn exchange()->Option<bool> {
+                let server=net::listen_local(0)?;
+                let client=net::connect("127.0.0.1",server.port())?;
+                let peer=server.accept()?;
+                print(client.timeout_ms(3000) && peer.timeout_ms(3000));
+                client.send("a\0");
+                client.send("b");
+                print(peer.read_exact(3)?);
+                peer.send("ok");
+                print(client.read_exact(2)?);
+                print(peer.close() && client.close() && server.close());
+                return Option::<bool>.Some(true);
+            }
+            fn main(){exchange();}
+        """, b"true\na\0b\nok\ntrue\n")
