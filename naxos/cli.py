@@ -24,6 +24,11 @@ def arguments() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     host = commands.add_parser("host", help="build the optional system library")
     host.add_argument("-o", "--output", type=Path, required=True)
+    lint = commands.add_parser("lint", help="check lexical bindings")
+    lint.add_argument("source", type=Path)
+    doc = commands.add_parser("doc", help="generate Markdown API documentation")
+    doc.add_argument("source", type=Path)
+    doc.add_argument("-o", "--output", type=Path)
     fmt = commands.add_parser("fmt", help="format a source file or directory")
     fmt.add_argument("source", type=Path)
     fmt.add_argument("--check", action="store_true", help="report files without changing them")
@@ -126,6 +131,9 @@ def dispatch(args) -> int:
             flags = ["-static", "-static-libgcc"] if os.name == "nt" else []
             return subprocess.call([linker(), "-std=c11", "-shared", *flags, "-O2", "-fPIC",
                                     str(src), "-o", str(args.output)])
+    if args.command in ("lint", "doc"):
+        from .inspection import inspect_files
+        return inspect_files(args)
     if args.command == "fmt":
         from .formatter import format_files
         return format_files(args.source, args.check)

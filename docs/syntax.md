@@ -458,3 +458,7 @@ emit demo.nax --kind nxb -o demo.nxb 生成带版本和 SHA-256 完整性校验�
 ### 独立自举与跨目标生成
 
 sh bootstrap/standalone.sh build/naxc 通过仓库内 C 种子完成两代自举与 IR 比较。emit 的 --target 支持 x86_64 和 AArch64 Linux 目标的 LLVM、汇编和对象文件。用独立编译器链接其他 Linux 目标时需要配套 sysroot，见 bootstrap/README.md。
+
+### 静态检查、API 文档和编辑器
+
+lint FILE 或目录检查未使用、遮蔽和多余 mut，以下划线开头的变量可显式忽略。doc FILE -o api.md 从声明和 /// 注释生成接口文档。LSP 支持同文件按词法作用域跳转、查找引用和保守重命名。

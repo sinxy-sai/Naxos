@@ -97,3 +97,23 @@ x
         self.assertEqual(issue["range"]["start"]["character"], bad.index("bad") + 1)
         self.assertEqual(replies[7]["params"]["diagnostics"], [])
         self.assertIsNone(replies[8]["result"])
+
+    def test_inspection(self):
+        from naxos.lsp import Server
+        with TemporaryDirectory() as folder:
+            file = Path(folder)/"math.nax"
+            file.write_text("/// Increment\npub fn inc(n:int)->int{let unused=1;return n+1;}\nfn hidden(){}")
+            self.assertIn(b"unused binding", invoke("lint",file)[1])
+            code, out, err = invoke("doc",file)
+            self.assertEqual(code,0,err)
+            self.assertIn(b"Increment",out)
+            self.assertNotIn(b"hidden",out)
+        server = Server(io.BytesIO())
+        source = "fn main(){let x=1; if true {let x=2; print(x);} print(x);}"
+        doc = {"uri":"untitled:test"}
+        server.handle("textDocument/didOpen",{"textDocument":{**doc,"text":source}})
+        at = {"textDocument":doc,"position":{"line":0,"character":source.rindex("x")}}
+        refs = server.handle("textDocument/references",at)
+        self.assertEqual(len(refs),1)
+        edit = server.handle("textDocument/rename",{**at,"newName":"total"})
+        self.assertEqual(len(edit["changes"][doc["uri"]]),2)
