@@ -430,3 +430,7 @@ std/time.nax 提供 Unix 毫秒、单调时钟与休眠，std/os.nax 读取环�
 ### JSON
 
 std/json.nax 的 parse 和 stringify_json 返回 Option。Value 覆盖六种 JSON 值，Number 保留原始数字文本。支持 Unicode 转义与代理对，拒绝非法 UTF-8、重复键、非法数字和超过 96 层的嵌套。
+
+### 二进制流与文件系统
+
+std/filesystem.nax 使用可选 host 库，支持 r、w、a、r+，显式 close，seek/tell/flush，目录枚举、创建与删除，元数据、复制与重命名。最多同时打开 64 个流。单次 read 和目录名总量上限为 64 KiB。读取到末尾返回 Some(空串)，出错返回 None。copy 使用整文件读取上限。
