@@ -27,7 +27,7 @@ class Diagnostic(Exception):
 
 
 KEYWORDS = set("""
-    match extern struct enum vec map float import fn let mut if else while for in break continue return true false int bool str void
+    trait impl match extern struct enum vec map float import fn let mut if else while for in break continue return true false int bool str void
 """.split())
 TOKEN_RE = re.compile(
     r"(?P<space>[ \r\n\t\v\f]+)|(?P<comment>//[^\n]*)|(?P<block>/\*)"

@@ -48,6 +48,7 @@ def infer(pattern, actual, names, bindings):
 class Types:
     def __init__(self):
         self.captures = {}
+        self.traits = {}
         self.params = {}
         self.payloads = {}
         self.records: dict[str, list[tuple[Token, str]]] = {}
@@ -123,8 +124,38 @@ class Types:
             typ = name + "[" + ",".join(bindings[p] for p in params) + "]"
         return self.validate(t, typ)
 
+    def interface(self, trait):
+        name = trait.token.text
+        if name in self.traits or name in self.params:
+            raise Diagnostic(trait.token, "duplicate trait")
+        members = set()
+        for method in trait.methods:
+            if method.token.text in members:
+                raise Diagnostic(method.token, "duplicate trait method")
+            members.add(method.token.text)
+            for token, typ in method.params:
+                self.validate(token, typ, {"Self"})
+            if method.result != "void":
+                self.validate(method.token, method.result, {"Self"})
+        self.traits[name] = trait
+
+    def require_trait(self, t, typ, interface):
+        for method in self.traits[interface].methods:
+            name = typ + "." + method.token.text
+            impl = self.functions.get(name)
+            bindings = {"Self": typ}
+            signature = [substitute(p, bindings) for _, p in method.params]
+            if (not impl or [p for _, p in impl.params] != signature
+                    or impl.result != substitute(method.result, bindings)):
+                raise Diagnostic(t, f"{typ} does not satisfy {interface}, expected {name}")
+
     def declare(self, fn: ast.Function):
         name = fn.token.text
+        if "." in name and name.split(".")[0] not in self.records:
+            raise Diagnostic(fn.token, "expected a struct receiver")
+        for _, trait in fn.bounds:
+            if trait.text not in self.traits:
+                raise Diagnostic(trait, "unknown trait")
         params = set()
         for param in fn.generics:
             if param.text in params:
@@ -156,6 +187,8 @@ class Types:
                 raise Diagnostic(t, f"cannot infer '{name}'")
             if bindings[name].count("[") > 32:
                 raise Diagnostic(t, "generic specialization exceeds nesting limit")
+        for param, bound in fn.bounds:
+            self.require_trait(t, bindings[param.text], bound.text)
         key = f"{t.text}<{','.join(bindings[name] for name in names)}>"
         if key not in self.functions:
             params = [(token, substitute(typ, bindings)) for token, typ in fn.params]

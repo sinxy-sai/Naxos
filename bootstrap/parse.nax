@@ -321,6 +321,10 @@ fn declaration(p: Cursor) -> Node {
         need(p, "}");
         return e;
     }
+    return parse_function(p, false);
+}
+
+fn parse_function(p: Cursor, signature: bool) -> Node {
     let external = accept(p, "extern");
     need(p, "fn");
     let name = need(p, "name");
@@ -329,7 +333,12 @@ fn declaration(p: Cursor) -> Node {
     if accept(p, "<") {
         while true {
             let param = need(p, "name");
-            child(generics, node(param, "type", param.raw));
+            let g = node(param, "type", param.raw);
+            if accept(p, ":") {
+                let bound = need(p, "name");
+                child(g, node(bound, "trait", bound.raw));
+            }
+            child(generics, g);
             if !accept(p, ",") { break; }
         }
         need(p, ">");
@@ -340,7 +349,7 @@ fn declaration(p: Cursor) -> Node {
     let mut result = "void";
     if accept(p, "->") && !accept(p, "void") { result = parse_type(p); }
     child(f, node(name, "type", result));
-    if external {
+    if external || signature {
         f.tag = "extern";
         need(p, ";");
     } else {
@@ -357,7 +366,30 @@ fn parse(s: str) -> Node {
         return root;
     }
     let p = Cursor(s, tokens, 0, false);
-    while peek(p).kind != "eof" { child(root, declaration(p)); }
+    while peek(p).kind != "eof" {
+        if peek(p).kind == "trait" || peek(p).kind == "impl" {
+            let signature = take(p).kind == "trait";
+            let owner = need(p, "name");
+            let d = node(owner, "trait", owner.raw);
+            need(p, "{");
+            while !p.bad && !accept(p, "}") {
+                let method = parse_function(p, signature);
+                let fields = method.kids[1].kids;
+                let mut expected = owner.raw;
+                if signature { expected = "Self"; }
+                if len(method.kids[0].kids) != 0 || len(fields) == 0 || fields[0].value != "self" ||
+                   fields[0].kids[0].value != expected || (!signature && method.tag != "fn") {
+                    parse_error(p, method.tok, "invalid method receiver");
+                }
+                if signature { child(d, method); }
+                else {
+                    method.value = owner.raw + "." + method.value;
+                    child(root, method);
+                }
+            }
+            if signature { child(root, d); }
+        } else { child(root, declaration(p)); }
+    }
     if p.bad { root.tag = "error"; }
     return root;
 }
