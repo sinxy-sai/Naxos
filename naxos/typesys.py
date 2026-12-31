@@ -150,8 +150,10 @@ class Types:
 
     def require_trait(self, t, typ, interface):
         for method in self.traits[interface].methods:
-            name = typ + "." + method.token.text
+            name = parts(typ)[0] + "." + method.token.text
             impl = self.functions.get(name)
+            if impl and impl.generics:
+                _, impl = self.specialize(replace(t, text=name), impl, [typ])
             bindings = {"Self": typ}
             signature = [substitute(p, bindings) for _, p in method.params]
             if (not impl or [p for _, p in impl.params] != signature

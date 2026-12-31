@@ -389,7 +389,7 @@ fn validate_signatures(m: Module) {
         let mut fields = d.kids[0].kids;
         if d.tag == "fn" {
             if contains(d.value, 46) {
-                let receiver = d.kids[1].kids[0].kids[0].value;
+                let receiver = head(d.kids[1].kids[0].kids[0].value);
                 if !has(m.decls, receiver) || m.decls[receiver].tag != "struct" {
                     problem(m, path, d, "expected a struct receiver");
                 }
@@ -401,8 +401,8 @@ fn validate_signatures(m: Module) {
                 if d.value == "main" || known(m, param) || has(generic, param) {
                     problem(m, path, names[k], "invalid generic parameter");
                 }
-                if len(names[k].kids) > 0 {
-                    let bound = names[k].kids[0].value;
+                for rule in names[k].kids {
+                    let bound = rule.value;
                     if !has(m.decls, bound) || m.decls[bound].tag != "trait" {
                         problem(m, path, names[k], "unknown trait");
                     }
@@ -560,14 +560,19 @@ fn satisfies(m: Module, t: str, interface: Node) -> bool {
     let actual = map[str]();
     actual["Self"] = t;
     for method in interface.kids {
-        let name = t + "." + method.value;
+        let name = head(t) + "." + method.value;
         if !has(m.decls, name) { return false; }
         let target = m.decls[name];
         let fields = method.kids[1].kids;
+        let bindings = map[str]();
+        let params = target.kids[0].kids;
+        let args = arguments_of(t);
+        if len(args) != len(params) { return false; }
+        for i in 0..len(params) { bindings[params[i].value] = args[i]; }
         if len(fields) != len(target.kids[1].kids) ||
-           subst(method.kids[2].value, actual) != target.kids[2].value { return false; }
+           subst(method.kids[2].value, actual) != subst(target.kids[2].value, bindings) { return false; }
         for i in 0..len(fields) {
-            if subst(fields[i].kids[0].value, actual) != target.kids[1].kids[i].kids[0].value { return false; }
+            if subst(fields[i].kids[0].value, actual) != subst(target.kids[1].kids[i].kids[0].value, bindings) { return false; }
         }
     }
     return true;
@@ -673,7 +678,14 @@ fn call(f: Function, n: Node) -> int {
         if d.tag == "extern" { return produce(f, n, "extern", d.kids[2].value, args, name); }
         return produce(f, n, "record", name, args, "");
     }
-    let mut key = name;
+    return invoke_named(f, n, d, args);
+}
+
+fn invoke_named(f: Function, n: Node, d: Node, args: vec[int]) -> int {
+    let m = f.mod;
+    let params = d.kids[1].kids;
+    let mut i = 0;
+    let mut key = d.value;
     let actual = map[str]();
     let generics = d.kids[0].kids;
     i = 0;
@@ -688,8 +700,8 @@ fn call(f: Function, n: Node) -> int {
             j = j + 1;
         }
         if depth > 32 { return reject(f, n, "generic specialization exceeds nesting limit"); }
-        if len(generics[i].kids) > 0 && !satisfies(m, t, m.decls[generics[i].kids[0].value]) {
-            return reject(f, n, "unsatisfied trait bound");
+        for bound in generics[i].kids {
+            if !satisfies(m, t, m.decls[bound.value]) { return reject(f, n, "unsatisfied trait bound"); }
         }
         actual[param] = t;
         if i == 0 { key = key + "<"; } else { key = key + ","; }
@@ -784,7 +796,7 @@ fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     }
     if n.tag == "method" {
         let obj = value(f, base);
-        let name = typ(f, obj) + "." + n.value;
+        let name = head(typ(f, obj)) + "." + n.value;
         if !has(decls, name) { return reject(f, n, "unknown method"); }
         let method = decls[name];
         let params = method.kids[1].kids;
@@ -792,10 +804,9 @@ fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
         let values = one(obj);
         for i in 1..len(params) {
             let r = value(f, n.kids[i]);
-            require(f, n, r, params[i].kids[0].value);
             push(values, r);
         }
-        return produce(f, n, "call", method.kids[2].value, values, name);
+        return invoke_named(f, n, method, values);
     }
     let obj = value(f, base);
     let t = typ(f, obj);
