@@ -2,7 +2,7 @@
 // for diagnostics, separate from the normalized payload.
 import "scan.nax";
 
-struct Cursor { src: str, tokens: vec[Tok], pos: int, bad: bool }
+struct Cursor { src: str, tokens: vec[Tok], pos: int, bad: bool, constants: map[Node], aliases: map[str] }
 struct Node { tag: str, value: str, tok: Tok, kids: vec[Node], generic: vec[str] }
 
 fn node(t: Tok, tag: str, value: str) -> Node {
@@ -96,6 +96,7 @@ fn parse_type(p: Cursor) -> str {
         return k + "[" + inner + "]";
     }
     if k == "name" || k == "int" || k == "str" || k == "bool" || k == "float" {
+        if has(p.aliases, t.raw) { return p.aliases[t.raw]; }
         if peek(p).kind == "<" { return type_args(p, t.raw); }
         return t.raw;
     }
@@ -134,7 +135,10 @@ fn prefix(p: Cursor) -> Node {
             need(p, ":");
             e.value = type_args(p, e.value);
         }
-        if accept(p, "(") {
+        if has(p.constants, t.raw) {
+            let saved = p.constants[t.raw];
+            e = node(t, saved.tag, saved.value);
+        } else if accept(p, "(") {
             e.tag = "call";
             if peek(p).kind != ")" {
                 while true {
@@ -366,15 +370,73 @@ fn parse(s: str) -> Node {
     return parse_tokens(s, scan(s));
 }
 
+fn constant_int(p: Cursor, e: Node) -> int {
+    if e.tag == "number" {
+        let mut n = 0;
+        let mut sign = 1;
+        for c in e.value {
+            if c == 45 { sign = -1; continue; }
+            let v = c - 48;
+            if n > 922337203685477580 || (n == 922337203685477580 && v > 7 && sign > 0) {
+                parse_error(p, e.tok, "integer literal out of range");
+                return 0;
+            }
+            n = n * 10 + v;
+        }
+        return sign * n;
+    }
+    if e.tag == "unary" && e.value == "-" { return -constant_int(p, e.kids[0]); }
+    if e.tag == "binary" {
+        let x = constant_int(p, e.kids[0]);
+        let y = constant_int(p, e.kids[1]);
+        if e.value == "+" { return x+y; }
+        if e.value == "-" { return x-y; }
+        if e.value == "*" { return x*y; }
+        if y != 0 && e.value == "/" { return x/y; }
+        if y != 0 && e.value == "%" { return x%y; }
+    }
+    parse_error(p, e.tok, "invalid constant expression");
+    return 0;
+}
+
+fn compile_definition(p: Cursor) {
+    let kind = take(p).kind;
+    let t = need(p, "name");
+    if has(p.constants,t.raw) || has(p.aliases,t.raw) {
+        parse_error(p, t, "duplicate compile-time definition");
+        return;
+    }
+    if kind == "type" {
+        need(p, "=");
+        p.aliases[t.raw] = parse_type(p);
+    } else {
+        let mut annotation = "";
+        if accept(p, ":") { annotation = parse_type(p); }
+        let e = expression_after_equal(p);
+        let mut typ = "int";
+        if e.tag == "string" { typ = "str"; }
+        else if e.tag == "true" || e.tag == "false" { typ = "bool"; }
+        else if e.tag == "decimal" { typ = "float"; }
+        else {
+            e.value = text(constant_int(p, e));
+            e.tag = "number";
+        }
+        if annotation != "" && annotation != typ { parse_error(p, t, "wrong constant type"); }
+        p.constants[t.raw] = e;
+    }
+    need(p, ";");
+}
+
 fn parse_tokens(s: str, tokens: vec[Tok]) -> Node {
     let root = node(token(0, "", ""), "program", "");
     if len(tokens) == 0 {
         root.tag = "error";
         return root;
     }
-    let p = Cursor(s, tokens, 0, false);
+    let p = Cursor(s, tokens, 0, false, map[Node](), map[str]());
     while peek(p).kind != "eof" {
-        if peek(p).kind == "trait" || peek(p).kind == "impl" {
+        if peek(p).kind == "type" || peek(p).kind == "const" { compile_definition(p); }
+        else if peek(p).kind == "trait" || peek(p).kind == "impl" {
             let signature = take(p).kind == "trait";
             let owner = need(p, "name");
             let d = node(owner, "trait", owner.raw);

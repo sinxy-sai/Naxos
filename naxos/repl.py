@@ -20,7 +20,7 @@ class Session:
         tokens = lex(text)
         if len(tokens) == 1:
             return
-        if tokens[0].kind in ("fn", "struct", "enum", "impl", "trait"):
+        if tokens[0].kind in ("fn", "struct", "enum", "impl", "trait", "type", "const"):
             definitions += text + "\n"
         else:
             if tokens[0].kind == "let" and tokens[-2].kind != ";":
