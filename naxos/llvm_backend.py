@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from llvmlite import binding as llvm, ir
 
-from .typesys import INTEGERS, REALS
+from .typesys import INTEGERS, REALS, parts
 from .bytecode import (
     BRANCHES, HEAP_LIMIT, INPUT_LIMIT, MAX_DEPTH, RUNTIME_ERROR,
     Function, Instruction, Program,
@@ -50,6 +50,14 @@ class Module:
             self.failed.linkage = "internal"
         if self.entry_unit:
             self.failed.initializer = I1(0)
+        ops = {i.op for f in program.functions.values() for i in f.code}
+        self.can_catch = "attempt" in ops or not self.whole
+        self.can_trace = "trace_calls" in ops or not self.whole
+        for key, typ in (("catching", I1), ("reason", SLICE), ("tracing", I1)):
+            var = ir.GlobalVariable(self.ir, typ, "nx_" + key)
+            if self.entry_unit:
+                var.initializer = ir.Constant(typ, None)
+            setattr(self, key, var)
         self.declare("nx_alloc", PTR, I64, I64, I1)
         self.declare("nx_enter", VOID, PTR, I64)
         self.declare("nx_leave", VOID)
@@ -272,7 +280,15 @@ class FunctionEmitter:
         b.cbranch(bad, fail, ok)
         b.position_at_end(fail)
         message = (self.module.program.error(inst.token, reason) + "\n").encode()
-        self.runtime("nx_write", I32(2), self.module.string(message), I64(len(message)))
+        if self.module.can_catch:
+            with b.if_else(b.load(self.module.catching)) as (caught, fatal):
+                with caught:
+                    ptr = self.module.string(reason.encode())
+                    b.store(self.pair(ptr, I64(len(reason)), PTR(None)), self.module.reason)
+                with fatal:
+                    self.runtime("nx_write", I32(2), self.module.string(message), I64(len(message)))
+        else:
+            self.runtime("nx_write", I32(2), self.module.string(message), I64(len(message)))
         b.store(I1(1), self.module.failed)
         b.branch(self.abort)
         b.position_at_end(ok)
@@ -426,6 +442,27 @@ class FunctionEmitter:
                 return self.slot_load(inst, b.gep(self.func.args[1], [I64(data * 24)]))
             case "address":
                 return b.ptrtoint(self.module.functions[data], I64)
+            case "trace_calls":
+                b.store(x, self.module.tracing)
+            case "attempt":
+                depth = self.func.args[0]
+                with b.if_then(b.icmp_unsigned("<", depth, I32(MAX_DEPTH))):
+                    old = b.load(self.module.catching)
+                    b.store(I1(1), self.module.catching)
+                    ret = self.module.type_of(parts(typ)[1][0])
+                    signature = ir.FunctionType(ret, [I32, PTR])
+                    address = b.load(b.bitcast(x, I64.as_pointer()))
+                    target = b.inttoptr(address, signature.as_pointer())
+                    result = b.call(target, [b.add(depth, I32(1)), x])
+                    b.store(old, self.module.catching)
+                    slot = b.gep(y, [I64(24)])
+                    with b.if_else(b.load(self.module.failed)) as (failure, success):
+                        with failure:
+                            b.store(I1(0), self.module.failed)
+                            self.slot_store(slot, b.load(self.module.reason))
+                        with success:
+                            self.slot_store(y, I64(0))
+                            self.slot_store(slot, result)
             case "call" | "invoke":
                 depth = self.func.args[0]
                 self.guard(inst, b.icmp_unsigned(">=", depth, I32(MAX_DEPTH)),
@@ -441,7 +478,14 @@ class FunctionEmitter:
                 env = x if op == "invoke" else PTR(None)
                 result = b.call(target, [b.add(depth, I32(1)), env, *values])
                 ok = self.func.append_basic_block("resume")
-                b.cbranch(b.load(self.module.failed), self.abort, ok)
+                failed = b.load(self.module.failed)
+                if self.module.can_trace:
+                    fatal = b.and_(failed, b.not_(b.load(self.module.catching)))
+                    with b.if_then(b.and_(fatal, b.load(self.module.tracing))):
+                        t = inst.token
+                        msg = f"  at {t.path or self.module.program.path}:{t.line}:{t.column}\n".encode()
+                        self.runtime("nx_write", I32(2), self.module.string(msg), I64(len(msg)))
+                b.cbranch(failed, self.abort, ok)
                 b.position_at_end(ok)
                 return result
             case "record":

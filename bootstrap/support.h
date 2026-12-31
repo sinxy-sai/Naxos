@@ -1,6 +1,7 @@
 // C11 adapters for the bootstrap code generator on 64-bit POSIX hosts.
 // The shared LLVM runtime owns allocation, tracing, buffers and I/O.
 #include <stdint.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,23 +36,39 @@ int64_t nx_os_write(int32_t fd, void *p, int64_t n) { return write(fd, p, n); }
 static int depth, nargs;
 static char **arguments;
 
+static jmp_buf *handler;
+static int handler_depth;
+static const char *caught;
+static bool tracing;
+static const char *paths[DEPTH+1];
+static int lines[DEPTH+1], columns[DEPTH+1];
 static const char *source_path;
 static int source_line, source_column;
 
 static void site(const char *file, int line, int column) {
+    paths[depth] = file;
+    lines[depth] = line;
+    columns[depth] = column;
     source_path = file;
     source_line = line;
     source_column = column;
 }
 
 static _Noreturn void fail(const char *reason) {
+    if (handler) {
+        caught = reason;
+        while (depth > handler_depth) { nx_leave(); --depth; }
+        longjmp(*handler, 1);
+    }
     if (source_path) fprintf(stderr, "%s:%d:%d: ", source_path, source_line, source_column);
     fprintf(stderr, "runtime error: %s\n", reason);
+    if (tracing) for (int i=depth-1; i>0; --i)
+        fprintf(stderr, "  at %s:%d:%d\n", paths[i], lines[i], columns[i]);
     exit(70);
 }
 
 #define FRAME(N) \
-    if (++depth > DEPTH) fail("call depth limit exceeded"); \
+    if (depth == DEPTH) fail("call depth limit exceeded"); ++depth; \
     V r[N]; \
     struct { void *prev; int64_t n; void *roots[N]; } frame = {0}; \
     nx_enter(&frame, N)
@@ -92,6 +109,24 @@ static V invoke(V *args) {
     return target(args + 1, args[0]);
 }
 static void setfield(V x, V value, int i) { ((V *)x.p)[i] = value; }
+
+static void op_trace_calls(V enabled) { tracing = enabled.i; }
+static void op_attempt(V callback, V box) {
+    jmp_buf target;
+    jmp_buf *outer = handler;
+    int prev = handler_depth;
+    handler_depth = depth;
+    handler = &target;
+    if (setjmp(target) == 0) {
+        V result = invoke(&callback);
+        setfield(box, result, 1);
+        setfield(box, num(0), 0);
+    } else {
+        setfield(box, (V){.p=(void *)caught, .n=(int64_t)strlen(caught)}, 1);
+    }
+    handler = outer;
+    handler_depth = prev;
+}
 
 static V op_container(void) { return owned(nx_alloc(sizeof(V), HEAP, true), 0); }
 static V count(V x) { return num(((V *)x.p)->n); }
