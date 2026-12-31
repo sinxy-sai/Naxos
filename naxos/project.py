@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import ast
 from .lexer import Diagnostic, Token, string_value
-from .packages import resolve
+from .packages import resolve, source_text
 from .parser import Parser
 
 
@@ -65,7 +65,7 @@ class Project:
                     if child in self.active:
                         raise ValueError("cyclic import")
                     if child not in self.loaded:
-                        self.load(child.read_text("utf-8-sig"), str(child), imports=True, isolated=True)
+                        self.load(source_text(child), str(child), imports=True, isolated=True)
                     if child not in self.namespaces:
                         raise ValueError("mixed flat and aliased imports")
                     aliases[alias] = self.namespaces[child]
@@ -117,7 +117,7 @@ class Project:
                     if child in self.namespaces:
                         raise ValueError("mixed flat and aliased imports")
                     if child not in self.loaded:
-                        self.load(child.read_text("utf-8-sig"), str(child), imports=True)
+                        self.load(source_text(child), str(child), imports=True)
                 except (OSError, ValueError, RuntimeError) as exc:
                     self.report(Diagnostic(item.token, f"cannot import '{item.path}': {exc}"))
             elif isinstance(item, ast.Trait):

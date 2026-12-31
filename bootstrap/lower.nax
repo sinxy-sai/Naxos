@@ -164,7 +164,8 @@ fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[
             let alias = tokens[i+3].raw;
             let raw = tokens[i+1].raw;
             let file = slice(raw, 1, len(raw)-1);
-            let other = normalize_path(slice(path, 0, slash) + file);
+            let mut other = normalize_path(slice(path, 0, slash) + file);
+            if starts(file, "std/") && !contains(slice(file, 4, len(file)), 47) { other = "naxos/" + file; }
             if has(aliases, alias) || starts(file, "/") || starts(file, "@") || len(file) < 5 ||
                slice(file, len(file)-4, len(file)) != ".nax" {
                 problem(m, path, where, "invalid module alias or path");

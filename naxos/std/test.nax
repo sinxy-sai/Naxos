@@ -1,0 +1,8 @@
+pub fn equal<T>(actual:T, expected:T) -> bool {
+    if actual == expected { return true; }
+    write("expected ");
+    print(expected);
+    write("received ");
+    print(actual);
+    return false;
+}

@@ -341,3 +341,7 @@ match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，
 ### 映射删除和遍历、UTF-8 长度与数值转换
 
 remove(m,key) 返回是否删除。for key in m 按插入顺序遍历，进入循环时固定长度。删除会移动后续条目，避免遍历时删除。rune_count(s) 统计有效 UTF-8 中的码点数，按非续字节计数。to_float(n) 转为双精度，to_int(x) 向零截断，超范围时报错。
+
+### 基础标准库与测试框架
+
+导入格式为 import "std/string.nax" as s;。string 提供 trim、split、join、replace、chars，math 提供 min、max、clamp、sqrt、power，convert 提供 parse_int，collections 提供 sort、keys、transform，fs 提供 read_text、write_text 和 append_text，test 提供 equal。naxos test [文件或目录] [--mode vm|jit|aot] 递归查找 *_test.nax。每个无参数且返回 bool 的 test_ 函数独立运行，测试文件不写 main。失败或没有测试时返回非零。自举工具从仓库根目录运行。

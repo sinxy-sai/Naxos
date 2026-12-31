@@ -1,6 +1,7 @@
 """Local, path-based package dependencies. No downloads or install scripts."""
 
 from hashlib import sha256
+from importlib.resources import files
 import json
 import os
 from pathlib import Path
@@ -46,9 +47,20 @@ def manage(action: str, name=None, folder=None):
     path.write_text(json.dumps({"dependencies": deps}, indent=2, sort_keys=True) + "\n", "utf-8")
 
 
+STD = Path(__file__).resolve().parent / "std"
+
+
+def source_text(child: Path):
+    if child.parent == STD:
+        return files("naxos").joinpath("std").joinpath(child.name).read_text("utf-8-sig")
+    return child.read_text("utf-8-sig")
+
+
 def resolve(parent: Path, spec: str) -> Path:
     if not spec.endswith(".nax") or "\0" in spec or Path(spec).anchor:
         raise ValueError("expected a relative .nax path")
+    if re.fullmatch(r"std/[a-z_]+\.nax", spec):
+        return STD / spec[4:]
     if not spec.startswith("@"):
         return (parent / spec).resolve()
     name, _, member = spec[1:].partition("/")
@@ -71,6 +83,8 @@ def snapshot(entry: Path, sources: dict[str, str], imports: dict[str, dict[str, 
     base = entry.resolve().parent
 
     def relative(file: Path) -> str:
+        if file.parent == STD:
+            return "std/" + file.name
         return Path(os.path.relpath(file, base)).as_posix()
 
     # The entry point can change freely as long as its imports are unchanged.

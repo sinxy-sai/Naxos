@@ -1,0 +1,20 @@
+// Accumulate negatively so the minimum signed integer is representable.
+pub fn parse_int(s:str) -> Option<int> {
+    let mut i = 0;
+    let negative = len(s) > 0 && s[0] == 45;
+    if negative || (len(s) > 0 && s[0] == 43) { i = 1; }
+    if i == len(s) { return Option::<int>.None; }
+    let mut n = 0;
+    let mut limit = -9223372036854775807;
+    if negative { limit = -9223372036854775808; }
+    while i < len(s) {
+        let digit = s[i] - 48;
+        if digit < 0 || digit > 9 || n < limit / 10 { return Option::<int>.None; }
+        n *= 10;
+        if n < limit + digit { return Option::<int>.None; }
+        n -= digit;
+        i += 1;
+    }
+    if negative { return Option::<int>.Some(n); }
+    return Option::<int>.Some(-n);
+}

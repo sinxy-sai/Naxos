@@ -1,0 +1,28 @@
+pub fn min<T>(x:T, y:T) -> T { if x < y { return x; } return y; }
+pub fn max<T>(x:T, y:T) -> T { if x > y { return x; } return y; }
+pub fn clamp<T>(x:T, lo:T, hi:T) -> T { return max(lo, min(hi, x)); }
+
+pub fn power(x:float, n:int) -> float {
+    let mut answer = 1.0;
+    let mut base = x;
+    let mut exponent = n;
+    while exponent != 0 {
+        if exponent % 2 != 0 { answer *= base; }
+        base *= base;
+        exponent /= 2;
+    }
+    if n < 0 { return 1.0 / answer; }
+    return answer;
+}
+
+pub fn sqrt(x:float) -> Option<float> {
+    if x < 0.0 { return Option::<float>.None; }
+    if x == 0.0 { return Option::<float>.Some(0.0); }
+    let mut estimate = x;
+    for i in 0..600 {
+        let next = (estimate + x / estimate) / 2.0;
+        if next == estimate { break; }
+        estimate = next;
+    }
+    return Option::<float>.Some(estimate);
+}
