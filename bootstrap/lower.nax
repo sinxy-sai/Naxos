@@ -324,7 +324,10 @@ fn check_template(m: Module, path: str, n: Node, locals: vec[str]) {
         }
     }
     for item in n.kids {
-        if n.tag == "for" && item.tag == "block" { push(locals, n.value); }
+        if n.tag == "for" && item.tag == "block" {
+            push(locals, n.value);
+            for counter in n.generic { push(locals, counter); }
+        }
         if n.tag == "lambda" && item.tag == "params" {
             for param in item.kids { push(locals, param.value); }
         }
@@ -592,6 +595,29 @@ fn call(f: Function, n: Node) -> int {
             push(values, args[j]);
         }
         return produce(f, n, "invoke", types[0], values, "");
+    }
+    if name == "slice" && len(args) == 3 && typ(f,args[0]) != "str" {
+        let t = typ(f,args[0]);
+        if t != "[int]" && !starts(t,"vec[") { return reject(f,n,"expected sequence"); }
+        let mut item = "int";
+        if t != "[int]" { item = inner(t); }
+        require(f,n,args[1],"int");
+        require(f,n,args[2],"int");
+        let limits = two(args[1],args[2]);
+        push(limits, produce(f,n,"len","int",one(args[0]),""));
+        emit(f,n,"bounds",-1,limits,"");
+        let result = produce(f,n,"container","vec["+item+"]",vec[int](),"");
+        let index = produce(f,n,"copy","int",one(args[1]),"");
+        let step = produce(f,n,"const","int",vec[int](),"1");
+        let start = len(f.ops);
+        let keep = produce(f,n,"<","bool",two(index,args[2]),"");
+        let end = emit(f,n,"br_false",-1,one(keep),"");
+        let r = produce(f,n,"load",item,two(args[0],index),"");
+        emit(f,n,"push",-1,two(result,r),"");
+        emit(f,n,"+",index,two(index,step),"");
+        emit(f,n,"jump",-1,vec[int](),text(start));
+        end.data = text(len(f.ops));
+        return result;
     }
     if name == "try_read_file" {
         if len(args) != 1 || typ(f, args[0]) != "str" { return reject(f, n, "expected a path"); }
@@ -878,6 +904,17 @@ fn value(f: Function, n: Node) -> int {
         }
         return lookup(f, n, false);
     }
+    if k == "vector" {
+        let values = vec[int]();
+        for e in n.kids { push(values,value(f,e)); }
+        let item = typ(f,values[0]);
+        let out = produce(f,n,"container","vec["+item+"]",vec[int](),"");
+        for r in values {
+            require(f,n,r,item);
+            emit(f,n,"push",-1,two(out,r),"");
+        }
+        return out;
+    }
     if k == "tuple" {
         let args = vec[int]();
         let mut tuple_type = "$tuple[";
@@ -1130,6 +1167,11 @@ fn lower_for(f: Function, n: Node) {
     let test = produce(f, n, "<", "bool", two(cursor, limit), "");
     push(loop.exits, emit(f, n, "br_false", -1, one(test), ""));
     let base = len(f.locals);
+    if len(n.generic) > 0 {
+        if range { reject(f,n,"indexed iteration requires a sequence"); return; }
+        let slot = bind(f,node(n.tok,"name",n.generic[0]),base,"int",false);
+        emit(f,n,"copy",slot,one(cursor),"");
+    }
     let dst = bind(f, n, base, item, false);
     if range {
         emit(f, n, "copy", dst, one(cursor), "");

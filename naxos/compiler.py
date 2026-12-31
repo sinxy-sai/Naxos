@@ -133,7 +133,7 @@ def check_template(fn, types):
         if isinstance(node, ast.For):
             check(node.source, scope)
             check(node.stop, scope)
-            check(node.body, scope | {node.name.text})
+            check(node.body, scope | {node.name.text} | ({node.index.text} if node.index else set()))
             return
         if isinstance(node, ast.Arm):
             check(node.body, scope | {t.text for t in node.names})
@@ -410,6 +410,10 @@ class Lowerer:
         test = self.value(t, "<", "bool", cursor, limit)
         loop.breaks.append(self.emit(t, "br_false", test))
         self.scopes.append({})
+        if stmt.index:
+            if stmt.stop:
+                raise Diagnostic(stmt.index, "indexed iteration requires a sequence")
+            self.emit(t, "copy", cursor, dst=self.bind(stmt.index, "int", False))
         dst = self.bind(stmt.name, item, False)
         if stmt.stop is not None:
             self.emit(t, "copy", cursor, dst=dst)
@@ -482,6 +486,13 @@ class Lowerer:
         t = expr.token
         if isinstance(expr, ast.TupleExpr):
             args = [self.expression(e) for e in expr.items]
+            if expr.vector:
+                item = self.types[args[0]]
+                result = self.value(t, "container", "vec[" + item + "]")
+                for r in args:
+                    self.expect_type(t, r, item)
+                    self.emit(t, "push", result, r)
+                return result
             typ = "$tuple[" + ",".join(self.types[r] for r in args) + "]"
             return self.value(t, "record", typ, *args)
         if isinstance(expr, ast.Lambda):
@@ -617,6 +628,25 @@ class Lowerer:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")
         args = [self.expression(arg) for arg in expr.args]
+        if name == "slice" and len(args) == 3 and self.types[args[0]] != "str":
+            src, start, stop = args
+            typ = self.types[src]
+            if typ != "[int]" and not typ.startswith("vec["):
+                raise Diagnostic(t, "expected sequence")
+            item = element(typ) or "int"
+            self.expect_type(t, start, "int")
+            self.expect_type(t, stop, "int")
+            self.emit(t, "bounds", start, stop, self.value(t, "len", "int", src))
+            result = self.value(t, "container", "vec[" + item + "]")
+            index = self.value(t, "copy", "int", start)
+            one = self.value(t, "const", "int", data=1)
+            pc = len(self.code)
+            end = self.emit(t, "br_false", self.value(t, "<", "bool", index, stop))
+            self.emit(t, "push", result, self.value(t, "load", item, src, index))
+            self.emit(t, "+", index, one, dst=index)
+            self.emit(t, "jump", data=pc)
+            end.data = len(self.code)
+            return result
         local = self.lookup(t, optional=True)
         if local and self.types[local.reg].startswith("fn["):
             result, *params = parts(self.types[local.reg])[1]

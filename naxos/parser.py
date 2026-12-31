@@ -265,10 +265,13 @@ class Parser:
             return ast.If(token, condition, body, other)
         if self.accept("for"):
             name = self.expect("name")
+            index = None
+            if self.accept(","):
+                index, name = name, self.expect("name")
             self.expect("in")
             source = self.expression()
             stop = self.expression() if self.accept("..") else None
-            return ast.For(token, name, source, stop, self.block())
+            return ast.For(token, name, source, stop, self.block(), index)
         if self.accept("while"):
             return ast.While(token, self.expression(), self.block())
         stmt: ast.Stmt
@@ -296,7 +299,7 @@ class Parser:
             expr = self.expression()
             if self.token.kind in ("=", "+=", "-=", "*=", "/=", "%="):
                 op = self.take()
-                if isinstance(expr, ast.TupleExpr) and op.kind == "=" and all(isinstance(e, ast.Name) for e in expr.items):
+                if isinstance(expr, ast.TupleExpr) and not expr.vector and op.kind == "=" and all(isinstance(e, ast.Name) for e in expr.items):
                     stmt = ast.Unpack(token, [e.token for e in expr.items], self.expression(), False)
                     self.expect(";")
                     return stmt
@@ -323,7 +326,13 @@ class Parser:
         if self.accept("-") or self.accept("!"):
             return ast.Unary(token, self.prefix())
         expr: ast.Expr
-        if self.accept("fn"):
+        if self.accept("["):
+            items = [self.expression()]
+            while self.accept(","):
+                items.append(self.expression())
+            self.expect("]")
+            expr = ast.TupleExpr(token, items, vector=True)
+        elif self.accept("fn"):
             self.expect("(")
             params = self.parameters(")")
             result = "void"
@@ -396,6 +405,10 @@ class Parser:
                     expr = ast.Member(field, expr)
                 continue
             bracket = self.take()
-            expr = ast.Index(bracket, expr, self.expression())
+            first = self.expression()
+            if self.accept(".."):
+                expr = ast.Call(replace(bracket, text="slice"), [expr, first, self.expression()])
+            else:
+                expr = ast.Index(bracket, expr, first)
             self.expect("]")
         return expr

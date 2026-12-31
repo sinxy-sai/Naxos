@@ -266,6 +266,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                         a[b] = regs[args[2]]
                         continue
                     result = a[b]
+                case "bounds":
+                    if not 0 <= a <= b <= regs[args[2]]:
+                        raise Fault("slice out of bounds")
+                    continue
                 case "slice":
                     end = regs[args[2]]
                     if not 0 <= b <= end <= len(a):

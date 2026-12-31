@@ -127,7 +127,12 @@ fn prefix(p: Cursor) -> Node {
     let k = t.kind;
     if k == "-" || k == "!" { return child(node(t, "unary", k), prefix(p)); }
     let mut e = node(t, k, t.raw);
-    if k == "fn" {
+    if k == "[" {
+        e.tag = "vector";
+        child(e, expression(p,1));
+        while accept(p,",") { child(e, expression(p,1)); }
+        need(p,"]");
+    } else if k == "fn" {
         e.tag = "lambda";
         need(p, "(");
         child(e, params(p, ")"));
@@ -176,6 +181,11 @@ fn prefix(p: Cursor) -> Node {
             e = child(node(op, "try", ""), e);
         } else if accept(p, "[") {
             e = child(child(node(op, "index", ""), e), expression(p, 1));
+            if accept(p, "..") {
+                e.tag = "call";
+                e.value = "slice";
+                child(e, expression(p,1));
+            }
             need(p, "]");
         } else if accept(p, ".") {
             let field = need(p, "name");
@@ -239,6 +249,10 @@ fn statement(p: Cursor) -> Node {
     }
     if accept(p, "for") {
         stmt.value = need(p, "name").raw;
+        if accept(p, ",") {
+            push(stmt.generic, stmt.value);
+            stmt.value = need(p,"name").raw;
+        }
         need(p, "in");
         child(stmt, expression(p, 1));
         if accept(p, "..") { child(stmt, expression(p, 1)); }

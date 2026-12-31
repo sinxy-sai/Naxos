@@ -152,6 +152,9 @@ static V op_ints(V n) {
 static V array_load(V a, V i) { return num(((int64_t *)a.p)[checked(a, i)]); }
 static void array_store(V a, V i, V x) { ((int64_t *)a.p)[checked(a, i)] = x.i; }
 static V str_load(V a, V i) { return num(((uint8_t *)a.p)[checked(a, i)]); }
+static void op_bounds(V lo, V hi, V n) {
+    if (lo.i < 0 || lo.i > hi.i || hi.i > n.i) fail("slice out of bounds");
+}
 static V op_slice(V s, V lo, V hi) {
     if (lo.i < 0 || lo.i > hi.i || hi.i > s.n) fail("slice out of bounds");
     return (V){.p = (char *)s.p + lo.i, .n = hi.i - lo.i, .owner = s.owner};
