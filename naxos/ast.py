@@ -37,6 +37,7 @@ class Binary(Node):
 class Call(Node):
     args: list[Expr]
     element: str | None = None
+    receiver: Expr | None = None
 
 
 @dataclass
@@ -124,6 +125,7 @@ class Record(Node):
 @dataclass
 class Enum(Node):
     variants: list[Token]
+    payloads: list[list[str]]
     generics: tuple[Token, ...] = ()
 
 

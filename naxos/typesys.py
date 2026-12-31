@@ -48,6 +48,7 @@ def infer(pattern, actual, names, bindings):
 class Types:
     def __init__(self):
         self.params = {}
+        self.payloads = {}
         self.records: dict[str, list[tuple[Token, str]]] = {}
         self.enums: dict[str, list[str]] = {}
         self.functions: dict[str, ast.Function] = {}
@@ -69,6 +70,7 @@ class Types:
             names.append(token.text)
         if isinstance(item, ast.Enum):
             self.enums[name] = names
+            self.payloads[name] = item.payloads
         else:
             self.records[name] = item.fields
 
@@ -89,6 +91,14 @@ class Types:
         if name in self.enums and not generics:
             self.enums[typ] = self.enums[name]
         return typ
+
+    def boxed(self, typ):
+        return any(self.payloads.get(parts(typ)[0], ()))
+
+    def payload(self, typ, index):
+        name, args = parts(typ)
+        bindings = dict(zip(self.params[name], args))
+        return [substitute(field, bindings) for field in self.payloads[name][index]]
 
     def fields(self, typ):
         name, args = parts(typ)

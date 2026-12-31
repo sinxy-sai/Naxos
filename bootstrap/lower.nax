@@ -225,7 +225,14 @@ fn validate_signatures(m: Module) {
             if has(generic, param) || param == d.value { problem(m, path, d, "invalid generic parameter"); }
             generic[param] = true;
         }
-        if d.tag == "enum" { continue; }
+        if d.tag == "enum" {
+            for variant in d.kids {
+                for field in variant.kids {
+                    if !valid_type(m, field.value, generic) { problem(m, path, field, "unknown payload type"); }
+                }
+            }
+            continue;
+        }
         let mut fields = d.kids[0].kids;
         if d.tag == "fn" {
             let names = d.kids[0].kids;
@@ -465,6 +472,12 @@ fn binary(f: Function, n: Node) -> int {
     return operation_value(f, n, op, a, value(f, n.kids[1]));
 }
 
+fn boxed(d: Node) -> bool {
+    if d.tag != "enum" { return false; }
+    for item in d.kids { if len(item.kids) > 0 { return true; } }
+    return false;
+}
+
 fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
     let t = typ(f, a);
     require(f, n, b, t);
@@ -472,7 +485,7 @@ fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
     if op == "+" && t == "str" { return produce(f, n, "concat", t, args, ""); }
     if op == "==" || op == "!=" {
         if t == "str" || t == "bool" || t == "int" || t == "float" ||
-           (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum") {
+           (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum" && !boxed(f.mod.decls[head(t)])) {
             return produce(f, n, op, "bool", args, "");
         }
     } else if t == "int" || (t == "float" && op != "%") {
@@ -492,20 +505,32 @@ fn assigned(f: Function, stmt: Node, old: int) -> int {
 fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     let base = n.kids[0];
     let decls = f.mod.decls;
-    if n.tag == "member" && base.tag == "name" && has(decls, head(base.value)) &&
+    if (n.tag == "member" || n.tag == "method") && base.tag == "name" && has(decls, head(base.value)) &&
        decls[head(base.value)].tag == "enum" && !store {
         let kind = resolve_type(f, base.value);
         if !known(f.mod, kind) { return reject(f, n, "invalid enum type"); }
-        let items = decls[head(base.value)].kids;
+        let d = decls[head(base.value)];
+        let items = d.kids;
         let mut i = 0;
         while i < len(items) {
             if items[i].value == n.value {
-                return produce(f, n, "const", kind, vec[int](), text(i));
+                let fields = items[i].kids;
+                if len(fields) + 1 != len(n.kids) { return reject(f, n, "wrong variant argument count"); }
+                if !boxed(d) { return produce(f, n, "const", kind, vec[int](), text(i)); }
+                let values = one(produce(f, n, "const", "int", vec[int](), text(i)));
+                let bindings = bindings_for(d, kind);
+                for j in 0..len(fields) {
+                    let r = value(f, n.kids[j + 1]);
+                    require(f, n, r, subst(fields[j].value, bindings));
+                    push(values, r);
+                }
+                return produce(f, n, "record", kind, values, "");
             }
             i = i + 1;
         }
         return reject(f, n, "unknown variant");
     }
+    if n.tag == "method" { return reject(f, n, "expected enum"); }
     let obj = value(f, base);
     let t = typ(f, obj);
     let args = one(obj);
@@ -514,6 +539,9 @@ fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     let mut op = "load";
     if store { op = "store"; }
     if n.tag == "member" {
+        if !store && n.value == "tag" && has(decls, head(t)) && boxed(decls[head(t)]) {
+            return produce(f, n, "getfield", "int", args, "0");
+        }
         if !has(decls, head(t)) || decls[head(t)].tag != "struct" { return reject(f, n, "expected struct"); }
         let record = decls[head(t)];
         let fields = record.kids[0].kids;
@@ -582,7 +610,7 @@ fn value(f: Function, n: Node) -> int {
     let s = n.value;
     if k == "name" { return lookup(f, n, false); }
     if k == "binary" { return binary(f, n); }
-    if k == "member" || k == "index" { return access(f, n, false, n); }
+    if k == "member" || k == "method" || k == "index" { return access(f, n, false, n); }
     if k == "call" {
         let r = call(f, n);
         if r < 0 { return reject(f, n, "void function has no value"); }

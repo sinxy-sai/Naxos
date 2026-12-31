@@ -309,3 +309,7 @@ container   = ("vec" | "map"), "[", type, "]" ;
 ## 13. 泛型数据类型
 
 用 `struct Box<T> { value: T }` 或 `enum Flag<T> { On, Off }` 声明。类型可嵌套，如 `Box<vec[int]>`。值表达式用双冒号区分比较运算，如 `Box::<int>(1)` 和 `Flag::<str>.On`。结构体也可以从字段推断，如 `Box(1)`。不同的实参产生不同的类型。
+
+### 携带数据的枚举
+
+用 `enum Event<T> { End, Value(T, str) }` 声明。构造时写 Event::<int>.Value(1, "a")。包含数据的枚举通过只读字段 .tag 取得从零开始的编号，不支持直接比较。

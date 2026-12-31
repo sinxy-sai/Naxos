@@ -136,6 +136,14 @@ fn prefix(p: Cursor) -> Node {
         } else if accept(p, ".") {
             let field = need(p, "name");
             e = child(node(field, "member", field.raw), e);
+            if accept(p, "(") {
+                e.tag = "method";
+                if peek(p).kind != ")" {
+                    child(e, expression(p, 1));
+                    while accept(p, ",") { child(e, expression(p, 1)); }
+                }
+                need(p, ")");
+            }
         } else {
             break;
         }
@@ -209,7 +217,7 @@ fn statement(p: Cursor) -> Node {
             }
             stmt = child(child(node(operator, "assign", op), e), expression(p, 1));
         } else {
-            if e.tag != "call" && e.tag != "vec" && e.tag != "map" {
+            if e.tag != "call" && e.tag != "method" && e.tag != "vec" && e.tag != "map" {
                 parse_error(p, t, "expected a function call or assignment");
             }
             stmt = child(node(t, "expr", ""), e);
@@ -258,7 +266,13 @@ fn declaration(p: Cursor) -> Node {
         need(p, "{");
         while true {
             let variant = need(p, "name");
-            child(e, node(variant, "variant", variant.raw));
+            let item = node(variant, "variant", variant.raw);
+            if accept(p, "(") {
+                child(item, node(variant, "type", parse_type(p)));
+                while accept(p, ",") { child(item, node(variant, "type", parse_type(p))); }
+                need(p, ")");
+            }
+            child(e, item);
             if !accept(p, ",") { break; }
         }
         need(p, "}");
