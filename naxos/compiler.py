@@ -137,12 +137,13 @@ def check_template(fn, types):
             check(node.body, scope | {node.name.text} | ({node.index.text} if node.index else set()))
             return
         if isinstance(node, ast.Arm):
+            check(node.guard, scope | {t.text for t in node.names})
             check(node.body, scope | {t.text for t in node.names})
             return
         if isinstance(node, ast.Lambda):
             check(node.body, scope | {t.text for t, _ in node.params})
             return
-        if isinstance(node, ast.Name) or (isinstance(node, ast.Call) and not node.receiver and not node.element):
+        if isinstance(node, ast.Name) or (isinstance(node, ast.Call) and not node.receiver and not node.callee and not node.element):
             name = parts(node.token.text)[0]
             if name not in scope and name not in globals_:
                 raise Diagnostic(node.token, f"unknown name '{name}' in generic function")
@@ -332,12 +333,14 @@ class Lowerer:
         subject = self.expression(stmt.value)
         typ = self.types[subject]
         variants = self.context.enums.get(typ)
-        if not variants:
-            raise Diagnostic(stmt.token, "expected an enum")
+        scalar = typ in ("int", "str", "bool")
+        if not variants and not scalar:
+            raise Diagnostic(stmt.token, "expected an enum or scalar")
         tag = subject
-        if self.context.boxed(typ):
+        if not scalar and self.context.boxed(typ):
             tag = self.value(stmt.token, "getfield", "int", subject, data=0)
-        remaining = set(variants)
+        remaining = set(variants or ["_"])
+        seen = set()
         exits = []
         live = False
         for arm in stmt.arms:
@@ -347,11 +350,21 @@ class Lowerer:
             if not remaining:
                 raise Diagnostic(t, "unreachable match arm")
             if t.text == "_":
-                remaining.clear()
+                if not arm.guard:
+                    remaining.clear()
+            elif scalar:
+                if not arm.literal or t.text in seen:
+                    raise Diagnostic(t, "expected a new literal pattern")
+                if not arm.guard:
+                    seen.add(t.text)
+                other = self.expression(arm.literal)
+                self.expect_type(t, other, typ)
+                skip = self.emit(t, "br_false", self.value(t, "==", "bool", subject, other))
             else:
                 if t.text not in remaining:
                     raise Diagnostic(t, "unknown or duplicate variant")
-                remaining.remove(t.text)
+                if not arm.guard:
+                    remaining.remove(t.text)
                 index = variants.index(t.text)
                 fields = self.context.payload(typ, index)
                 if remaining:
@@ -365,11 +378,18 @@ class Lowerer:
                 if name.text != "_":
                     dst = self.bind(name, field, False)
                     self.emit(t, "getfield", subject, dst=dst, data=i)
+            guard = None
+            if arm.guard:
+                cond = self.expression(arm.guard)
+                self.expect_type(t, cond, "bool")
+                guard = self.emit(t, "br_false", cond)
             if self.statements(arm.body):
                 live = True
-                if skip:
+                if skip or guard:
                     exits.append(self.emit(t, "jump"))
             self.scopes.pop()
+            if guard:
+                guard.data = len(self.code)
             if skip:
                 skip.data = len(self.code)
         if remaining:
@@ -635,6 +655,7 @@ class Lowerer:
         if expr.element:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")
+        callback = self.expression(expr.callee) if expr.callee else None
         args = [self.expression(arg) for arg in expr.args]
         if name == "slice" and len(args) == 3 and self.types[args[0]] != "str":
             src, start, stop = args
@@ -657,15 +678,19 @@ class Lowerer:
             return result
         local = self.lookup(t, optional=True)
         if local and self.types[local.reg].startswith("fn["):
-            result, *params = parts(self.types[local.reg])[1]
+            callback = local.reg
+        if callback is not None:
+            if not self.types[callback].startswith("fn["):
+                raise Diagnostic(t, "expected a function value")
+            result, *params = parts(self.types[callback])[1]
             if len(params) != len(args):
                 raise Diagnostic(t, "wrong callback argument count")
             for arg, reg, typ in zip(expr.args, args, params):
                 self.expect_type(arg.token, reg, typ)
             if result == "void":
-                self.emit(t, "invoke", local.reg, *args)
+                self.emit(t, "invoke", callback, *args)
                 return None
-            return self.value(t, "invoke", result, local.reg, *args)
+            return self.value(t, "invoke", result, callback, *args)
         if name in BUILTINS:
             signature, result = BUILTINS[name]
             op, data = ("cast" if name in NUMBERS or name in ("to_float", "to_int") else name), None

@@ -362,3 +362,19 @@ class FeatureTests(unittest.TestCase):
         """
         self.compare(source + 'fn main(){print(read_box(Box(7)));print(Box("str").get());}', b"7\nstr\n")
         self.reject(source + 'fn main(){print(read_box(Box("str")));}')
+
+    def test_guards(self):
+        self.compare("""
+            enum Item { Value(int), Empty }
+            fn add(n:int)->fn(int)->int { return fn(x:int)->int { return x+n; }; }
+            fn main(){
+                match Item.Value(7) {
+                    Value(n) if n<0 => {print(0);}
+                    Value(x) if x>5 => {print(add(x)(2));}
+                    _ => {print(1);}
+                }
+                match "abc" { "abc"=>{ print([add(2)][0](3)); } _=>{print(0);} }
+                match 1 { 2=>{print(3);} _=>{print(4);} }
+            }
+        """, b"9\n5\n4\n")
+        self.reject("fn main(){match 1 {1=>{}}}", "fn main(){print(2(1));}")
