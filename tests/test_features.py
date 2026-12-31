@@ -345,3 +345,20 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"1\n-126\n65535\n9223372036854775807\n18446744073709551615\n16777216\n3\n")
         self.reject("fn main(){print(i32(1)+u32(2));}")
+
+    def test_generic_methods(self):
+        source = """
+            struct Box<T> { x:T }
+            impl<T> Box<T> {
+                fn get(self:Box<T>) -> T { return self.x; }
+                fn ok(self:Box<T>) -> bool { return true; }
+            }
+            trait Read { fn get(self:Self) -> int; }
+            trait Check { fn ok(self:Self) -> bool; }
+            fn read_box<X:Check+Read>(b:X) -> int {
+                if b.ok() { return b.get(); }
+                return 0;
+            }
+        """
+        self.compare(source + 'fn main(){print(read_box(Box(7)));print(Box("str").get());}', b"7\nstr\n")
+        self.reject(source + 'fn main(){print(read_box(Box("str")));}')

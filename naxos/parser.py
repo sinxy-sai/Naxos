@@ -70,17 +70,24 @@ class Parser:
                     self.expect(";")
                 elif self.token.kind in ("trait", "impl"):
                     kind = self.take().kind
+                    params = self.generics() if kind == "impl" else ()
                     owner = self.expect("name")
+                    receiver = owner.text
+                    if params:
+                        receiver = self.application(receiver)
+                        if receiver != owner.text + "[" + ",".join(t.text for t in params) + "]":
+                            raise Diagnostic(owner, "expected all impl parameters in order")
                     self.expect("{")
                     methods = []
                     while not self.accept("}"):
                         fn = self.function(signature=kind == "trait")
                         if fn.external or fn.generics or not fn.params or fn.params[0][0].text != "self":
                             raise Diagnostic(fn.token, "expected a method with a self parameter")
-                        expected = "Self" if kind == "trait" else owner.text
+                        expected = "Self" if kind == "trait" else receiver
                         if fn.params[0][1] != expected:
                             raise Diagnostic(fn.token, "wrong receiver type")
                         if kind == "impl":
+                            fn.generics = params
                             fn.token = replace(fn.token, text=owner.text + "." + fn.token.text)
                         methods.append(fn)
                     if kind == "trait":
@@ -174,6 +181,8 @@ class Parser:
             names.append(self.expect("name"))
             if bounds is not None and self.accept(":"):
                 bounds.append((names[-1], self.expect("name")))
+                while self.accept("+"):
+                    bounds.append((names[-1], self.expect("name")))
             if not self.accept(","):
                 break
         self.expect(">")

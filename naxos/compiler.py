@@ -616,10 +616,13 @@ class Lowerer:
             if isinstance(expr.receiver, ast.Name) and parts(expr.receiver.token.text)[0] in self.context.enums:
                 return self.variant(t, expr.receiver, expr.args)
             base = self.expression(expr.receiver)
-            name = self.types[base] + "." + name
+            name = parts(self.types[base])[0] + "." + name
             method = self.context.functions.get(name)
             if not method or len(method.params) != len(expr.args) + 1:
                 raise Diagnostic(t, f"unknown method or invalid argument count for {name}")
+            if method.generics:
+                name, method = self.context.specialize(replace(t, text=name), method, [self.types[base]])
+            self.expect_type(t, base, method.params[0][1])
             args = [base]
             for arg, (_, typ) in zip(expr.args, method.params[1:]):
                 r = self.expression(arg)

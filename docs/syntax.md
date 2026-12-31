@@ -398,3 +398,7 @@ check、run、emit、build、test、pkg lock 均接受 `--bootstrap COMPILER`。
 ### 固定位宽数值
 
 i8、i16、i32、i64、u8、u16、u32、u64、f32 和 f64 既是类型也是显式转换函数。同类型参与运算，整数按位宽回绕。浮点转整数先检查有符号 64 位范围再截断，f32 每次运算舍入。to_int 和 to_float 转回默认数值类型。
+
+### 泛型方法与组合约束
+
+用 impl<T> Box<T> 为所有实例定义方法。接收者参数按声明顺序一一对应。T:Read+Show 要求同时满足两组方法签名，包括 Self 的替换。

@@ -166,3 +166,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 数组字面量、切片和带索引遍历。见语法手册与 tests/test_features.py。
 - 位运算、进制与科学计数法。见语法手册与 tests/test_features.py。
 - 固定位宽数值。见语法手册与 tests/test_features.py。
+- 泛型方法与组合约束。见语法手册与 tests/test_features.py。

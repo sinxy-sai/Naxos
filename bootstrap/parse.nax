@@ -413,6 +413,10 @@ fn parse_function(p: Cursor, signature: bool) -> Node {
             if accept(p, ":") {
                 let bound = need(p, "name");
                 child(g, node(bound, "trait", bound.raw));
+                while accept(p, "+") {
+                    let more = need(p, "name");
+                    child(g, node(more, "trait", more.raw));
+                }
             }
             child(generics, g);
             if !accept(p, ",") { break; }
@@ -511,13 +515,25 @@ fn parse_tokens(s: str, tokens: vec[Tok]) -> Node {
         if peek(p).kind == "type" || peek(p).kind == "const" { compile_definition(p); }
         else if peek(p).kind == "trait" || peek(p).kind == "impl" {
             let signature = take(p).kind == "trait";
+            let params = node(peek(p), "generics", "");
+            if !signature { type_params(p, params); }
             let owner = need(p, "name");
+            let mut receiver = owner.raw;
+            if len(params.generic) > 0 {
+                receiver = type_args(p, owner.raw);
+                let mut spelling = owner.raw + "[";
+                for i in 0..len(params.generic) {
+                    if i > 0 { spelling += ","; }
+                    spelling += params.generic[i];
+                }
+                if receiver != spelling + "]" { parse_error(p, owner, "invalid impl parameters"); }
+            }
             let d = node(owner, "trait", owner.raw);
             need(p, "{");
             while !p.bad && !accept(p, "}") {
                 let method = parse_function(p, signature);
                 let fields = method.kids[1].kids;
-                let mut expected = owner.raw;
+                let mut expected = receiver;
                 if signature { expected = "Self"; }
                 if len(method.kids[0].kids) != 0 || len(fields) == 0 || fields[0].value != "self" ||
                    fields[0].kids[0].value != expected || (!signature && method.tag != "fn") {
@@ -525,6 +541,7 @@ fn parse_tokens(s: str, tokens: vec[Tok]) -> Node {
                 }
                 if signature { child(d, method); }
                 else {
+                    for g in params.generic { child(method.kids[0], node(owner, "type", g)); }
                     method.value = owner.raw + "." + method.value;
                     child(root, method);
                 }
