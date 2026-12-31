@@ -83,7 +83,14 @@ fn known(m: Module, t: str) -> bool {
     return valid_type(m, t, map[bool]());
 }
 
+fn integral(t:str) -> bool {
+    return t == "int" || t == "i8" || t == "i16" || t == "i32" || t == "i64" ||
+           t == "u8" || t == "u16" || t == "u32" || t == "u64";
+}
+fn floating(t:str) -> bool { return t == "float" || t == "f32" || t == "f64"; }
+
 fn builtin(s: str) -> bool {
+    if integral(s) || floating(s) { return true; }
     return s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
            s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
@@ -283,7 +290,7 @@ fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
         return true;
     }
     if dynamic(t) { return valid_type(m, inner(t), generic); }
-    if has(generic, t) || t == "int" || t == "float" || t == "str" || t == "bool" || t == "[int]" {
+    if has(generic, t) || integral(t) || floating(t) || t == "str" || t == "bool" || t == "[int]" {
         return true;
     }
     let name = head(t);
@@ -499,7 +506,7 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
     if count == 1 {
         let t = typ(f, args[0]);
         if (op == "print" || op == "write") &&
-           (t == "int" || t == "str" || t == "bool" || t == "float") { return "void"; }
+           (integral(t) || t == "str" || t == "bool" || floating(t)) { return "void"; }
         if op == "rune_count" && t == "str" { return "int"; }
         if op == "to_float" && t == "int" { return "float"; }
         if op == "to_int" && t == "float" { return "int"; }
@@ -619,6 +626,14 @@ fn call(f: Function, n: Node) -> int {
         end.data = text(len(f.ops));
         return result;
     }
+    if integral(name) || floating(name) || name == "to_int" || name == "to_float" {
+        if len(args) != 1 || (!integral(typ(f,args[0])) && !floating(typ(f,args[0]))) {
+            return reject(f,n,"expected a number");
+        }
+        if name == "to_int" { name = "int"; }
+        if name == "to_float" { name = "float"; }
+        return produce(f,n,"cast",name,args,"");
+    }
     if name == "try_read_file" {
         if len(args) != 1 || typ(f, args[0]) != "str" { return reject(f, n, "expected a path"); }
         let tag = produce(f, n, "const", "int", vec[int](), "1");
@@ -721,11 +736,11 @@ fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
     let args = two(a, b);
     if op == "+" && t == "str" { return produce(f, n, "concat", t, args, ""); }
     if op == "==" || op == "!=" {
-        if t == "str" || t == "bool" || t == "int" || t == "float" ||
+        if t == "str" || t == "bool" || integral(t) || floating(t) ||
            (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum" && !boxed(f.mod.decls[head(t)])) {
             return produce(f, n, op, "bool", args, "");
         }
-    } else if t == "int" || (t == "float" && op != "%" && (precedence(op) == 4 || precedence(op) >= 9)) {
+    } else if integral(t) || (floating(t) && op != "%" && (precedence(op) == 4 || precedence(op) >= 9)) {
         if precedence(op) == 4 { return produce(f, n, op, "bool", args, ""); }
         return produce(f, n, op, t, args, "");
     }
@@ -959,15 +974,15 @@ fn value(f: Function, n: Node) -> int {
         if s == "-" && n.kids[0].tag == "number" { return integer(f, n.kids[0], true); }
         let r = value(f, n.kids[0]);
         if s == "~" {
-            require(f,n,r,"int");
+            if !integral(typ(f,r)) { return reject(f,n,"expected integer"); }
             let bits = produce(f,n,"const","int",vec[int](),"-1");
-            return produce(f,n,"^","int",two(r,bits),"");
+            return produce(f,n,"^",typ(f,r),two(r,bits),"");
         }
         if s == "!" {
             require(f, n, r, "bool");
             return produce(f, n, "not", "bool", one(r), "");
         }
-        if typ(f, r) != "float" { require(f, n, r, "int"); }
+        if !floating(typ(f,r)) && !integral(typ(f,r)) { return reject(f,n,"expected number"); }
         return produce(f, n, "neg", typ(f, r), one(r), "");
     }
     if k == "vec" || k == "map" {

@@ -543,3 +543,32 @@ body:
 done:
   ret i64 %count
 }
+
+define i64 @nx_udecimal(ptr %buffer, i64 %value) {
+entry:
+  %neg = icmp ne i64 0, 0
+  %abs = sub i64 0, %value
+  %magnitude = select i1 %neg, i64 %abs, i64 %value
+  br label %loop
+loop:
+  %n = phi i64 [ %magnitude, %entry ], [ %q, %loop ]
+  %end = phi i64 [ 20, %entry ], [ %start, %loop ]
+  %start = sub i64 %end, 1
+  %digit = urem i64 %n, 10
+  %d = trunc i64 %digit to i8
+  %ascii = add i8 %d, 48
+  %p = getelementptr i8, ptr %buffer, i64 %start
+  store i8 %ascii, ptr %p
+  %q = udiv i64 %n, 10
+  %done = icmp eq i64 %q, 0
+  br i1 %done, label %sign, label %loop
+sign:
+  br i1 %neg, label %minus, label %positive
+minus:
+  %first = sub i64 %start, 1
+  %m = getelementptr i8, ptr %buffer, i64 %first
+  store i8 45, ptr %m
+  ret i64 %first
+positive:
+  ret i64 %start
+}

@@ -211,6 +211,16 @@ static void out_int(V x, bool lf) {
     int64_t start = nx_decimal(buf, x.i);
     out_str((V){.p = buf + start, .n = 20 - start}, lf);
 }
+static void out_u64(V x, bool lf) {
+    char buf[21];
+    int n = snprintf(buf, sizeof buf, "%" PRIu64, (uint64_t)x.i);
+    out_str((V){.p = buf, .n = n}, lf);
+}
+static V udivide(V x, V y, bool rem) {
+    if (!y.i) fail("division by zero");
+    uint64_t a = x.i, b = y.i;
+    return num(rem ? a % b : a / b);
+}
 static void out_float(V x, bool lf) {
     char buf[64];
     int n = snprintf(buf, sizeof buf, "%.15g", x.f);

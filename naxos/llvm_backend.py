@@ -6,6 +6,7 @@ from importlib.resources import files
 
 from llvmlite import binding as llvm, ir
 
+from .typesys import INTEGERS, REALS
 from .bytecode import (
     BRANCHES, HEAP_LIMIT, INPUT_LIMIT, MAX_DEPTH, RUNTIME_ERROR,
     Function, Instruction, Program,
@@ -21,6 +22,8 @@ PAIR = ir.LiteralStructType([PTR, I64])
 SLICE = ir.LiteralStructType([PTR, I64, PTR])
 DOUBLE = ir.DoubleType()
 TYPES = {"float": DOUBLE, "bool": I1, "int": I64, "str": SLICE, "[int]": SLICE, "void": VOID}
+TYPES.update(dict.fromkeys(INTEGERS, I64))
+TYPES.update(dict.fromkeys(REALS, DOUBLE))
 WINDOWS = os.name == "nt"
 
 
@@ -51,6 +54,7 @@ class Module:
         self.declare("nx_enter", VOID, PTR, I64)
         self.declare("nx_leave", VOID)
         self.declare("nx_collect", VOID)
+        self.declare("nx_udecimal", I64, PTR, I64)
         self.declare("nx_decimal", I64, PTR, I64)
         self.declare("nx_write", I1, I32, PTR, I64)
         self.declare("nx_read", PAIR, I64, I64)
@@ -247,6 +251,12 @@ class FunctionEmitter:
         return value if value.type == PTR else PTR(None)
 
     def assign(self, reg, value):
+        target = self.fn.types[reg]
+        if target in INTEGERS[1:] and not target.endswith("64"):
+            small = self.b.trunc(value, ir.IntType(int(target[1:])))
+            value = (self.b.zext if target.startswith("u") else self.b.sext)(small, I64)
+        elif target == "f32":
+            value = self.b.fpext(self.b.fptrunc(value, ir.FloatType()), DOUBLE)
         self.b.store(value, self.slots[reg])
         if reg in self.roots:
             self.b.store(self.owner(value), self.roots[reg])
@@ -280,8 +290,8 @@ class FunctionEmitter:
     def unpack(self, pair):
         return self.b.extract_value(pair, 0), self.b.extract_value(pair, 1)
 
-    def decimal(self, buf, number):
-        offset = self.runtime("nx_decimal", buf, number)
+    def decimal(self, buf, number, unsigned=False):
+        offset = self.runtime("nx_udecimal" if unsigned else "nx_decimal", buf, number)
         return self.b.gep(buf, [offset]), self.b.sub(I64(20), offset)
 
     def output(self, inst, ptr, size):
@@ -340,7 +350,16 @@ class FunctionEmitter:
         x = values[0] if values else None
         y = values[1] if len(values) > 1 else None
         typ = self.fn.types[inst.args[0]] if values else None
-        if typ == "float":
+        if op == "cast":
+            target = self.fn.types[inst.dst]
+            if target in REALS:
+                if typ in REALS:
+                    return x
+                return (b.uitofp if typ == "u64" else b.sitofp)(x, DOUBLE)
+            if typ in INTEGERS:
+                return x
+            op = "to_int"
+        if typ in REALS:
             if op == "neg":
                 return b.fneg(x)
             if op in ("+", "-", "*", "/"):
@@ -365,7 +384,7 @@ class FunctionEmitter:
             case "&" | "|" | "^":
                 return {"&": b.and_, "|": b.or_, "^": b.xor}[op](x, y)
             case "<<" | ">>":
-                return (b.shl if op == "<<" else b.ashr)(x, b.and_(y, I64(63)))
+                return (b.shl if op == "<<" else b.lshr if typ == "u64" else b.ashr)(x, b.and_(y, I64(63)))
             case "+":
                 return b.add(x, y)
             case "-":
@@ -374,6 +393,8 @@ class FunctionEmitter:
                 return b.mul(x, y)
             case "/" | "%":
                 self.guard(inst, b.icmp_signed("==", y, I64(0)), "division by zero")
+                if typ == "u64":
+                    return b.udiv(x, y) if op == "/" else b.urem(x, y)
                 # LLVM sdiv/srem overflow on INT_MIN / -1. Dividing by +1
                 # instead gives exactly the specified wrapped result.
                 overflow = b.and_(b.icmp_signed("==", x, I64(-(2**63))),
@@ -381,6 +402,8 @@ class FunctionEmitter:
                 divisor = b.select(overflow, I64(1), y)
                 return b.sdiv(x, divisor) if op == "/" else b.srem(x, divisor)
             case "<" | "<=" | ">" | ">=" | "==" | "!=":
+                if typ == "u64":
+                    return b.icmp_unsigned(op, x, y)
                 if typ != "str":
                     return b.icmp_signed(op, x, y)
                 a, an = self.unpack(x)
@@ -539,9 +562,9 @@ class FunctionEmitter:
             case "collect":
                 self.runtime("nx_collect")
             case "write" | "print":
-                if typ == "int":
-                    self.output(inst, *self.decimal(self.scratch, x))
-                elif typ == "float":
+                if typ in INTEGERS:
+                    self.output(inst, *self.decimal(self.scratch, x, typ == "u64"))
+                elif typ in REALS:
                     name = "_snprintf" if WINDOWS else "snprintf"
                     if name not in self.module.ir.globals:
                         fmt = ir.FunctionType(I32, [PTR, I64, PTR], var_arg=True)

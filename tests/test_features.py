@@ -184,7 +184,7 @@ class FeatureTests(unittest.TestCase):
                 print(to_int(to_float(-5)/2.0));
             }
         """, b"true\nfalse\n124764\n1\n3\n-2\n")
-        self.reject("fn main(){ print(to_int(5)); }","fn main(){ remove(vec[int](),\"a\"); }")
+        self.reject("fn main(){ print(to_int(true)); }","fn main(){ remove(vec[int](),\"a\"); }")
 
     def test_library(self):
         self.compare("""
@@ -334,3 +334,14 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"243\n249\n-2\n2\n250\n")
         self.reject("fn main(){print(1.0 & 1.0);}", "fn main(){print(0b9);}")
+
+    def test_widths(self):
+        self.compare("""
+            fn main(){
+                let a:u8=u8(255); print(a+u8(2));
+                print(i8(130)); print(u16(-1));
+                print(u64(-1)/u64(2)); print(u64(-1));
+                print(f32(16777217)); print(to_int(f64(3.5)));
+            }
+        """, b"1\n-126\n65535\n9223372036854775807\n18446744073709551615\n16777216\n3\n")
+        self.reject("fn main(){print(i32(1)+u32(2));}")

@@ -7,19 +7,20 @@ from .bytecode import Function, Instruction, Program
 from .lexer import Diagnostic, Token
 from .project import Project
 from .parser import Parser
-from .typesys import Types, element, substitute, parts
+from .typesys import INTEGERS, REALS, NUMBERS, Types, element, substitute, parts
 
 # Each parameter position lists its accepted types.
 BUILTINS = {
-    "print": ((("int", "str", "bool", "float"),), "void"),
-    "write": ((("int", "str", "bool", "float"),), "void"),
+    **{name: ((NUMBERS,), name) for name in NUMBERS if name not in ("int", "float")},
+    "print": ((("str", "bool", *NUMBERS),), "void"),
+    "write": ((("str", "bool", *NUMBERS),), "void"),
     "len": (((),), "int"),
     "push": (((), ()), "void"),
     "pop": (((),), "int"),
     "remove": (((), ("str",)), "bool"),
     "rune_count": ((("str",),), "int"),
-    "to_float": ((("int",),), "float"),
-    "to_int": ((("float",),), "int"),
+    "to_float": ((NUMBERS,), "float"),
+    "to_int": ((NUMBERS,), "int"),
     "has": (((), ("str",)), "bool"),
     "ints": ((("int",),), "[int]"),
     "slice": ((("str",), ("int",), ("int",)), "str"),
@@ -544,10 +545,10 @@ class Lowerer:
                 return self.value(t, "const", "int", data=-(2**63))
             arg = self.expression(expr.operand)
             if t.kind == "~":
-                self.expect_type(t, arg, "int")
-                return self.value(t, "^", "int", arg, self.value(t, "const", "int", data=-1))
-            if t.kind == "-" and self.types[arg] == "float":
-                return self.value(t, "neg", "float", arg)
+                self.expect_type(t, arg, *INTEGERS)
+                return self.value(t, "^", self.types[arg], arg, self.value(t, "const", "int", data=-1))
+            if t.kind == "-" and self.types[arg] in NUMBERS:
+                return self.value(t, "neg", self.types[arg], arg)
             typ, op = ("int", "neg") if t.kind == "-" else ("bool", "not")
             self.expect_type(t, arg, typ)
             return self.value(t, op, typ, arg)
@@ -575,13 +576,14 @@ class Lowerer:
         if op in ("==", "!="):
             if self.context.boxed(self.types[left]):
                 raise Diagnostic(t, "cannot compare data enums")
-            self.expect_type(t, left, "int", "bool", "str", "float", *self.context.enums)
+            self.expect_type(t, left, "int", "bool", "str", "float", *INTEGERS[1:], *REALS[1:], *self.context.enums)
             self.expect_type(t, right, self.types[left])
             return self.value(t, op, "bool", left, right)
         if op == "+" and self.types[left] == "str":
             self.expect_type(t, right, "str")
             return self.value(t, "concat", "str", left, right)
-        number = "float" if self.types[left] == "float" and op not in ("%", "&", "|", "^", "<<", ">>") else "int"
+        allowed = INTEGERS if op in ("%", "&", "|", "^", "<<", ">>") else NUMBERS
+        number = self.types[left] if self.types[left] in allowed else "int"
         self.expect_type(t, left, number)
         self.expect_type(t, right, number)
         typ = "bool" if op in ("<", "<=", ">", ">=") else number
@@ -663,7 +665,7 @@ class Lowerer:
             return self.value(t, "invoke", result, local.reg, *args)
         if name in BUILTINS:
             signature, result = BUILTINS[name]
-            op, data = name, None
+            op, data = ("cast" if name in NUMBERS or name in ("to_float", "to_int") else name), None
             if len(args) == len(signature) and name in ("len", "push", "pop", "has", "remove"):
                 typ = self.types[args[0]]
                 elem = element(typ)
