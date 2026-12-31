@@ -1,0 +1,57 @@
+import "std/host.nax" as host;
+import "std/string.nax" as strings;
+
+extern fn ffi_nx_open(path:str, mode:int)->int;
+extern fn ffi_nx_close(id:int)->bool;
+extern fn ffi_nx_read(id:int, count:int)->int;
+extern fn ffi_nx_write(id:int, data:str)->bool;
+extern fn ffi_nx_tell(id:int)->int;
+extern fn ffi_nx_seek(id:int, pos:int)->bool;
+extern fn ffi_nx_flush(id:int)->bool;
+extern fn ffi_nx_path(path:str, action:int)->int;
+extern fn ffi_nx_rename(a:str, b:str)->bool;
+
+pub struct File { id:int }
+pub fn open(path:str, mode:str) -> Option<File> {
+    for i,m in ["r","w","a","r+"] {
+        if m==mode {
+            let id = ffi_nx_open(path,i);
+            if id>=0 { return Option::<File>.Some(File(id)); }
+        }
+    }
+    return Option::<File>.None;
+}
+impl File {
+    fn read(self:File, count:int)->Option<str> { return host::take(ffi_nx_read(self.id,count)); }
+    fn write(self:File, data:str)->bool { return ffi_nx_write(self.id,data); }
+    fn close(self:File)->bool { return ffi_nx_close(self.id); }
+    fn flush(self:File)->bool { return ffi_nx_flush(self.id); }
+    fn seek(self:File, pos:int)->bool { return ffi_nx_seek(self.id,pos); }
+    fn tell(self:File)->int { return ffi_nx_tell(self.id); }
+}
+
+pub fn mkdir(path:str)->bool { return ffi_nx_path(path,0)==0; }
+pub fn rmdir(path:str)->bool { return ffi_nx_path(path,1)==0; }
+pub fn delete(path:str)->bool { return ffi_nx_path(path,2)==0; }
+pub fn size(path:str)->int { return ffi_nx_path(path,3); }
+pub fn is_dir(path:str)->bool { return ffi_nx_path(path,4)==1; }
+pub fn exists(path:str)->bool { return ffi_nx_path(path,4)>=0; }
+pub fn modified(path:str)->int { return ffi_nx_path(path,5); }
+pub fn rename(a:str,b:str)->bool { return ffi_nx_rename(a,b); }
+pub fn entries(path:str)->Option<vec[str]> {
+    let s = host::take(ffi_nx_path(path,6))?;
+    let names = strings::split(s,"\0");
+    pop(names);
+    return Option::<vec[str]>.Some(names);
+}
+pub fn copy(src:str,dst:str)->bool {
+    if exists(dst) { return false; }
+    match try_read_file(src) {
+        Err(_) => {return false;}
+        Ok(data) => {
+            match attempt(fn()->bool { write_file(dst,data); return true; }) {
+                Ok(_) => {return true;} Err(_) => {return false;}
+            }
+        }
+    }
+}

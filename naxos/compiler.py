@@ -751,6 +751,7 @@ class Lowerer:
             if types:
                 self.expect_type(arg.token, reg, *types)
         if op == "try_read_file":
+            self.context.validate(t, result)
             tag = self.value(t, "const", "int", data=1)
             error = self.value(t, "const", "str", data=b"file read error")
             obj = self.value(t, "record", result, tag, error)

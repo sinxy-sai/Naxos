@@ -75,3 +75,110 @@ API int32_t ffi_nx_sleep(int64_t ms) {
 #endif
     return 1;
 }
+
+#include <sys/stat.h>
+#include <dirent.h>
+#ifdef _WIN32
+#define fseeko _fseeki64
+#define ftello _ftelli64
+#define make_dir(p) _mkdir(p)
+#define remove_dir _rmdir
+#else
+#define make_dir(p) mkdir(p,0777)
+#define remove_dir rmdir
+#endif
+
+// Generation-tagged handles prevent use after close, even if a slot is reused.
+enum { SLOTS = 64 };
+typedef struct { FILE *file; int64_t id; } Stream;
+static _Thread_local Stream streams[SLOTS];
+static _Thread_local int64_t next_id = SLOTS;
+static FILE *stream(int64_t id) {
+    if (id < SLOTS) return NULL;
+    Stream s = streams[id%SLOTS];
+    return s.id == id ? s.file : NULL;
+}
+API int64_t ffi_nx_open(const unsigned char *s, int64_t n, int64_t mode) {
+    static const char *modes[] = {"rb", "wb", "ab", "r+b"};
+    if (mode<0 || mode>3) return -1;
+    for (int i=0; i<SLOTS; ++i) {
+        int64_t id = next_id++;
+        Stream *slot = streams + id%SLOTS;
+        if (slot->file) continue;
+        char *path = copy_text(s,n);
+        if (!path) return -1;
+        FILE *f = fopen(path,modes[mode]);
+        free(path);
+        if (!f) return -1;
+        *slot = (Stream){f,id};
+        return id;
+    }
+    return -1;
+}
+API int32_t ffi_nx_close(int64_t id) {
+    FILE *f = stream(id);
+    if (!f) return 0;
+    streams[id%SLOTS].file = NULL;
+    return fclose(f)==0;
+}
+API int64_t ffi_nx_read(int64_t id, int64_t count) {
+    FILE *f = stream(id);
+    if (!f || count<0 || count>LIMIT) return -1;
+    int64_t n = fread(buffer,1,count,f);
+    return publish(ferror(f) ? -1 : n);
+}
+API int32_t ffi_nx_write(int64_t id, const unsigned char *s, int64_t n) {
+    FILE *f = stream(id);
+    return f && n>=0 && fwrite(s,1,n,f)==(size_t)n;
+}
+API int32_t ffi_nx_seek(int64_t id, int64_t offset) {
+    FILE *f = stream(id);
+    return f && offset>=0 && fseeko(f,offset,SEEK_SET)==0;
+}
+API int64_t ffi_nx_tell(int64_t id) {
+    FILE *f = stream(id);
+    return f ? ftello(f) : -1;
+}
+API int32_t ffi_nx_flush(int64_t id) {
+    FILE *f = stream(id);
+    return f && !fflush(f);
+}
+API int64_t ffi_nx_path(const unsigned char *s, int64_t n, int64_t action) {
+    char *path = copy_text(s,n);
+    if (!path) return -1;
+    int64_t result = -1;
+    struct stat info;
+    if (action==0) result = make_dir(path);
+    if (action==1) result = remove_dir(path);
+    if (action==2) result = unlink(path);
+    if (action==3 && !stat(path,&info)) result = info.st_size;
+    if (action==4 && !stat(path,&info)) result = S_ISDIR(info.st_mode);
+    if (action==5 && !stat(path,&info)) result = info.st_mtime;
+    if (action==6) {
+        DIR *d = opendir(path);
+        if (d) {
+            int64_t used = 0;
+            for (;;) {
+                errno = 0;
+                struct dirent *item = readdir(d);
+                if (!item) { if (!errno) result=publish(used); break; }
+                const char *name = item->d_name;
+                if (!strcmp(name,".") || !strcmp(name,"..")) continue;
+                int64_t size = strlen(name)+1;
+                if (size > LIMIT-used) break;
+                memcpy(buffer+used,name,size);
+                used += size;
+            }
+            closedir(d);
+        }
+    }
+    free(path);
+    return result;
+}
+API int32_t ffi_nx_rename(const unsigned char *s, int64_t n, const unsigned char *t, int64_t m) {
+    char *from = copy_text(s,n), *to = copy_text(t,m);
+    int ok = from && to && !rename(from,to);
+    free(from);
+    free(to);
+    return ok;
+}

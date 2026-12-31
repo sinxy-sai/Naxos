@@ -41,3 +41,25 @@ class HostTests(unittest.TestCase):
                 print(os::args()[0]);
             }
         """, b"true\n/a/c\n48270\ntrue\narg\n", "arg")
+
+    def test_streams(self):
+        self.compare(r"""
+            import "std/filesystem.nax" as fs;
+            fn work()->Option<int> {
+                let dir = arg(0)+"/files";
+                let path = dir+"/bytes";
+                if !fs::mkdir(dir) { return Option::<int>.None; }
+                let f = fs::open(path,"w")?;
+                print(f.write("a\0b") && f.flush() && f.tell()==3 && f.close());
+                print(f.close());
+                let g = fs::open(path,"r")?;
+                g.seek(1);
+                print(g.read(8)?);
+                g.close();
+                print(fs::size(path));
+                print(len(fs::entries(dir)?));
+                print(fs::rename(path,path+"2") && fs::delete(path+"2") && fs::rmdir(dir));
+                return Option::<int>.Some(0);
+            }
+            fn main(){work();}
+        """, b"true\nfalse\n\0b\n3\n1\ntrue\n", self.folder)
