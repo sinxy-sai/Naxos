@@ -16,6 +16,10 @@ BUILTINS = {
     "len": (((),), "int"),
     "push": (((), ()), "void"),
     "pop": (((),), "int"),
+    "remove": (((), ("str",)), "bool"),
+    "rune_count": ((("str",),), "int"),
+    "to_float": ((("int",),), "float"),
+    "to_int": ((("float",),), "int"),
     "has": (((), ("str",)), "bool"),
     "ints": ((("int",),), "[int]"),
     "slice": ((("str",), ("int",), ("int",)), "str"),
@@ -334,6 +338,8 @@ class Lowerer:
             typ = self.types[source]
             if typ.startswith("vec["):
                 item = element(typ)
+            elif typ.startswith("map["):
+                item = "str"
             elif typ not in ("[int]", "str"):
                 raise Diagnostic(t, "expected a range, vector, integer array or string")
             source = self.value(t, "copy", typ, source)
@@ -349,7 +355,8 @@ class Lowerer:
         if stmt.stop is not None:
             self.emit(t, "copy", cursor, dst=dst)
         else:
-            self.emit(t, "load", source, cursor, dst=dst)
+            op = "key_at" if typ.startswith("map[") else "load"
+            self.emit(t, op, source, cursor, dst=dst)
         # Advance the private cursor first so continue targets the usual test.
         self.emit(t, "+", cursor, step, dst=cursor)
         if self.statements(stmt.body):
@@ -561,12 +568,12 @@ class Lowerer:
         if name in BUILTINS:
             signature, result = BUILTINS[name]
             op, data = name, None
-            if len(args) == len(signature) and name in ("len", "push", "pop", "has"):
+            if len(args) == len(signature) and name in ("len", "push", "pop", "has", "remove"):
                 typ = self.types[args[0]]
                 elem = element(typ)
                 if name == "len" and not elem:
                     self.expect_type(t, args[0], "str", "[int]")
-                if name == "has" and not typ.startswith("map["):
+                if name in ("remove", "has") and not typ.startswith("map["):
                     raise Diagnostic(t, "expected a map")
                 if name in ("push", "pop") and not typ.startswith("vec["):
                     raise Diagnostic(t, "expected a vector")

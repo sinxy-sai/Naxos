@@ -171,7 +171,7 @@ class VMTests(unittest.TestCase):
             ("for i in 0..1 {} print(i);", "unknown variable"),
             ("for i in 0..1 { let i = 0; }", "duplicate binding"),
             ("for i in true..3 {}", "expected int"),
-            ("for i in map[int]() {}", "expected a range"),
+            ("for i in false {}", "expected a range"),
             ("let mut x = true; x += true;", "expected int"),
             ("let mut x = 1.5; x %= 1.5;", "expected int"),
         ]:

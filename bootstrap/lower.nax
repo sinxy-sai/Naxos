@@ -84,7 +84,8 @@ fn known(m: Module, t: str) -> bool {
 }
 
 fn builtin(s: str) -> bool {
-    return s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
+    return s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
+           s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
            s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
            s == "try_read_file" || s == "write_file" || s == "append_file";
@@ -455,6 +456,9 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
         let t = typ(f, args[0]);
         if (op == "print" || op == "write") &&
            (t == "int" || t == "str" || t == "bool" || t == "float") { return "void"; }
+        if op == "rune_count" && t == "str" { return "int"; }
+        if op == "to_float" && t == "int" { return "float"; }
+        if op == "to_int" && t == "float" { return "int"; }
         if op == "len" && (dynamic(t) || t == "[int]" || t == "str") { return "int"; }
         if op == "pop" && starts(t, "vec[") { return inner(t); }
         if op == "read_file" && t == "str" { return "str"; }
@@ -465,7 +469,7 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
         let a = typ(f, args[0]);
         let b = typ(f, args[1]);
         if op == "push" && starts(a, "vec[") && inner(a) == b { return "void"; }
-        if op == "has" && starts(a, "map[") && b == "str" { return "bool"; }
+        if (op == "has" || op == "remove") && starts(a, "map[") && b == "str" { return "bool"; }
         if (op == "write_file" || op == "append_file") && a == "str" && b == "str" {
             return "void";
         }
@@ -1035,7 +1039,8 @@ fn lower_for(f: Function, n: Node) {
         limit = produce(f, n, "copy", "int", one(end), "");
     } else {
         let t = typ(f, source);
-        if starts(t, "vec[") {
+        if starts(t, "map[") { item = "str"; }
+        else if starts(t, "vec[") {
             item = inner(t);
         } else if t != "[int]" && t != "str" {
             reject(f, n, "expected a range, vector, integer array or string");
@@ -1055,7 +1060,9 @@ fn lower_for(f: Function, n: Node) {
     if range {
         emit(f, n, "copy", dst, one(cursor), "");
     } else {
-        emit(f, n, "load", dst, two(source, cursor), "");
+        let mut op = "load";
+        if starts(typ(f, source), "map[") { op = "key_at"; }
+        emit(f, n, op, dst, two(source, cursor), "");
     }
     emit(f, n, "+", cursor, two(cursor, step), "");
     if lower_block(f, n.kids[len(n.kids) - 1], base) {

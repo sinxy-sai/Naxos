@@ -164,3 +164,24 @@ class FeatureTests(unittest.TestCase):
         result = subprocess.run([self.seed, "check", self.src], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"private", result.stdout)
+
+    def test_map_and_conversions(self):
+        self.compare("""
+            fn main(){
+                let m = map[int]();
+                for i in 0..500 { m[text(i)] = i; }
+                print(remove(m, "1"));
+                print(remove(m, "1"));
+                m["1"] = 9;
+                m["2"] = 8;
+                collect();
+                let mut sum = 0;
+                let mut last = "";
+                for k in m { sum += m[k]; last = k; }
+                print(sum);
+                print(last);
+                print(rune_count("中a😀"));
+                print(to_int(to_float(-5)/2.0));
+            }
+        """, b"true\nfalse\n124764\n1\n3\n-2\n")
+        self.reject("fn main(){ print(to_int(5)); }","fn main(){ remove(vec[int](),\"a\"); }")

@@ -44,6 +44,14 @@ class HeapBytes(bytes):
         return obj
 
 
+class Mapping(dict):
+    capacity = 0
+
+    def __init__(self):
+        super().__init__()
+        self.order = []
+
+
 class Vector(list):
     capacity = 0
 
@@ -66,8 +74,8 @@ def live_bytes(stack):
             total += 8 + len(item) * 8
         elif isinstance(item, dict):
             total += 32
-            if item:
-                total += 8 + max(4, 1 << (len(item) - 1).bit_length()) * 48
+            if item.capacity:
+                total += 8 + item.capacity * 72
             pending.extend(item.keys())
             pending.extend(item.values())
         elif isinstance(item, list):
@@ -202,7 +210,7 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     continue
                 case "container":
                     reserve(24)
-                    result = {} if frame.fn.types[inst.dst].startswith("map[") else Vector()
+                    result = Mapping() if frame.fn.types[inst.dst].startswith("map[") else Vector()
                 case "push":
                     if len(a) == a.capacity:
                         grow(a, 24)
@@ -213,12 +221,32 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     if not a:
                         raise Fault("pop from empty vector")
                     result = a.pop()
+                case "rune_count":
+                    result = sum(c & 192 != 128 for c in a)
+                case "to_float":
+                    result = float(a)
+                case "to_int":
+                    if not -(2**63) <= a < 2**63:
+                        raise Fault("integer conversion out of range")
+                    result = int(a)
+                case "key_at":
+                    if not 0 <= b < len(a):
+                        raise Fault("index out of bounds")
+                    result = a.order[b]
+                case "remove":
+                    result = b in a
+                    if result:
+                        a.order.remove(b)
+                        del a[b]
                 case "has":
                     result = b in a
                 case "load" | "store" if isinstance(a, dict):
                     if op == "store":
                         if b not in a:
-                            grow(a, 48)
+                            if len(a) == a.capacity:
+                                grow(a, 72)
+                                a.capacity = max(4, 2 * a.capacity)
+                            a.order.append(b)
                         a[b] = regs[args[2]]
                         continue
                     if b not in a:

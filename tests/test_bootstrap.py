@@ -144,7 +144,7 @@ class BootstrapTests(unittest.TestCase):
             "fn f<T,U>(x:T) {} fn main() { f(1); }",
             "fn f<T,U>(x:T,y:U,z:U) {} fn main() { f(1,true,2); }",
             "fn main() { for i in 1..3 { i += 1; } }",
-            "fn main() { for x in map[int]() {} }",
+            "fn main() { for x in false {} }",
             "fn main() { let mut a = 1; a += true; }",
             "extern fn ffi_bad(x:str) -> str; fn main() {}",
             "extern fn ffi_bad<T>(x:int); fn main() {}",

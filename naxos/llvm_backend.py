@@ -53,6 +53,9 @@ class Module:
         self.declare("nx_release", VOID)
         self.declare("memcmp", I32, PTR, PTR, I64)
         self.declare("memcpy", PTR, PTR, PTR, I64)
+        self.declare("nx_runes", I64, PTR, I64)
+        self.declare("nx_remove", I1, PTR, PTR, I64)
+        self.declare("nx_index", VOID, PTR, I64)
         self.declare("nx_find", I64, PTR, PTR, I64)
         self.declare("nx_append", PTR, PTR, I64, I64)
         self.declare("nx_open", PTR, PTR, I64, PTR)
@@ -306,6 +309,7 @@ class FunctionEmitter:
             b.cbranch(missing, insert, update)
             b.position_at_end(insert)
             self.slot_store(self.append(inst, obj, 48), key)
+            self.runtime("nx_index", obj, index)
             b.branch(update)
             b.position_at_end(update)
         else:
@@ -410,6 +414,20 @@ class FunctionEmitter:
                 if op == "getfield":
                     return self.slot_load(inst, addr)
                 self.slot_store(addr, y)
+            case "rune_count":
+                return self.runtime("nx_runes", *self.unpack(x))
+            case "to_float":
+                return b.sitofp(x, DOUBLE)
+            case "to_int":
+                valid = b.and_(b.fcmp_ordered(">=", x, DOUBLE(-float(2**63))),
+                               b.fcmp_ordered("<", x, DOUBLE(float(2**63))))
+                self.guard(inst, b.not_(valid), "integer conversion out of range")
+                return b.fptosi(x, I64)
+            case "remove":
+                return self.runtime("nx_remove", x, *self.unpack(y))
+            case "key_at":
+                self.guard(inst, b.icmp_unsigned(">=", y, b.load(self.length_ptr(x))), "index out of bounds")
+                return self.slot_load(inst, b.gep(self.buffer(x), [b.mul(y, I64(48))]))
             case "container":
                 return self.allocate(inst, I64(24), scan=True)
             case "len":
