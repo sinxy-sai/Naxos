@@ -297,3 +297,17 @@ class FeatureTests(unittest.TestCase):
         """, b"42\ntrue\n")
         self.reject("const X=3/0; fn main(){}", "const Y=read(); fn main(){}",
                     "const X:bool=3; fn main(){}")
+
+    def test_tuple(self):
+        self.compare("""
+            fn pair<T>(v:T)->(T,int){return (v,42);}
+            fn main(){
+                let (s,n)=pair("hello");
+                print(s);
+                let mut a=1; let mut b=n;
+                (a,b)=(b,a);
+                print(a); print(b);
+            }
+        """, b"hello\n42\n1\n")
+        self.reject("fn main(){let (x,y)=1;}", "fn main(){let (x,y)=(1,2,3);}",
+                    "fn main(){let a=1; (a,_)=(2,3);}")

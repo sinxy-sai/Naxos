@@ -63,7 +63,12 @@ class Lambda(Node):
     body: list[Stmt]
 
 
-Expr = Lambda | Try | Literal | Name | Unary | Binary | Call | Index | Member
+@dataclass
+class TupleExpr(Node):
+    items: list[Expr]
+
+
+Expr = TupleExpr | Lambda | Try | Literal | Name | Unary | Binary | Call | Index | Member
 
 
 @dataclass
@@ -128,7 +133,14 @@ class Match(Node):
     arms: list[Arm]
 
 
-Stmt = Match | Let | Assign | ExprStmt | If | While | For | LoopControl | Return
+@dataclass
+class Unpack(Node):
+    names: list[Token]
+    value: Expr
+    declare: bool
+
+
+Stmt = Unpack | Match | Let | Assign | ExprStmt | If | While | For | LoopControl | Return
 
 
 @dataclass

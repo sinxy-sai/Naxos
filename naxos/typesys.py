@@ -78,6 +78,10 @@ class Types:
 
     def validate(self, t: Token, typ: str, generics=()) -> str:
         name, args = parts(typ)
+        if name == "$tuple":
+            for arg in args:
+                self.validate(t, arg, generics)
+            return typ
         if name == "fn":
             for i, arg in enumerate(args):
                 if i or arg != "void":

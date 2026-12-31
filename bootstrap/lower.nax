@@ -270,6 +270,10 @@ fn load_module(m: Module, path: str, entry: bool, isolated: bool) {
 
 // Validate unused declarations as well as signatures reached by calls.
 fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
+    if starts(t, "$tuple[") {
+        for field in arguments_of(t) { if !valid_type(m, field, generic) { return false; } }
+        return true;
+    }
     if starts(t, "fn[") {
         let fields = arguments_of(t);
         for i in 0..len(fields) {
@@ -325,6 +329,9 @@ fn check_template(m: Module, path: str, n: Node, locals: vec[str]) {
             for param in item.kids { push(locals, param.value); }
         }
         check_template(m, path, item, locals);
+        if item.tag == "unpack" && item.value == "let" {
+            for j in 0..len(item.kids)-1 { push(locals, item.kids[j].value); }
+        }
         if item.tag == "let" || item.tag == "mut" || item.tag == "binding" {
             push(locals, item.value);
         }
@@ -871,6 +878,17 @@ fn value(f: Function, n: Node) -> int {
         }
         return lookup(f, n, false);
     }
+    if k == "tuple" {
+        let args = vec[int]();
+        let mut tuple_type = "$tuple[";
+        for e in n.kids {
+            let r = value(f,e);
+            if len(args) > 0 { tuple_type += ","; }
+            tuple_type += typ(f,r);
+            push(args,r);
+        }
+        return produce(f,n,"record",tuple_type+"]",args,"");
+    }
     if k == "lambda" { return lift(f, n); }
     if k == "try" {
         let obj = value(f, n.kids[0]);
@@ -987,6 +1005,28 @@ fn lower_match(f: Function, n: Node) -> bool {
 fn lower_statement(f: Function, n: Node, base: int) -> bool {
     let k = n.tag;
     let items = n.kids;
+    if k == "unpack" {
+        let size = len(items)-1;
+        let obj = value(f,items[size]);
+        let t = typ(f,obj);
+        let types = arguments_of(t);
+        if head(t) != "$tuple" || len(types) != size {
+            reject(f,n,"expected a tuple of matching arity");
+            return false;
+        }
+        for i in 0..size {
+            let name = items[i];
+            if name.value == "_" { continue; }
+            let mut dst = -1;
+            if n.value == "let" { dst = bind(f,name,base,types[i],false); }
+            else {
+                dst = lookup(f,name,true);
+                require(f,name,dst,types[i]);
+            }
+            emit(f,name,"getfield",dst,one(obj),text(i));
+        }
+        return true;
+    }
     if k == "match" { return lower_match(f, n); }
     if k == "let" || k == "mut" {
         let r = value(f, items[1]);

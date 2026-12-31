@@ -382,3 +382,7 @@ check、run、emit、build、test、pkg lock 均接受 `--bootstrap COMPILER`。
 ### 文件级常量与类型别名
 
 写 type Count = int 和 const SIZE: Count = 6 * 7，声明均以分号结束。定义在当前文件内从声明后生效。支持标量字面量、先前常量和整数算术表达式，编译期间计算并拒绝除零。
+
+### 元组、多返回值与解构
+
+元组类型写作 (int,str)，函数可返回 (n,s)。let (a,b) = pair() 顺序解构，_ 跳过字段。对已有可变变量写 (a,b) = (b,a) 即可交换，右侧只求值一次。
