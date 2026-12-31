@@ -127,6 +127,17 @@ class Parser:
         return params
 
     def value_type(self) -> str:
+        if self.accept("fn"):
+            self.expect("(")
+            params = []
+            if self.token.kind != ")":
+                params.append(self.value_type())
+                while self.accept(","):
+                    params.append(self.value_type())
+            self.expect(")")
+            self.expect("->")
+            result = "void" if self.accept("void") else self.value_type()
+            return "fn[" + ",".join([result, *params]) + "]"
         if self.token.kind in ("int", "bool", "str", "float", "name"):
             name = self.take().text
             return self.application(name) if self.token.kind == "<" else name

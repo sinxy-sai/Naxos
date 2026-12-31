@@ -137,10 +137,12 @@ class Lowerer:
         scope[name.text] = Binding(reg, mutable)
         return reg
 
-    def lookup(self, name: Token) -> Binding:
+    def lookup(self, name: Token, optional=False) -> Binding | None:
         for scope in reversed(self.scopes):
             if name.text in scope:
                 return scope[name.text]
+        if optional:
+            return None
         raise Diagnostic(name, f"unknown variable '{name.text}'")
 
     def expect_type(self, t: Token, reg: int, *types: str) -> None:
@@ -391,7 +393,15 @@ class Lowerer:
                 raise Diagnostic(t, "integer literal out of range")
             return self.value(t, "const", typ, data=expr.value)
         if isinstance(expr, ast.Name):
-            return self.lookup(t).reg
+            local = self.lookup(t, optional=True)
+            if local:
+                return local.reg
+            fn = self.context.functions.get(t.text)
+            if not fn or fn.external or fn.generics:
+                raise Diagnostic(t, f"unknown variable '{t.text}'")
+            sig = "fn[" + ",".join([fn.result, *(typ for _, typ in fn.params)]) + "]"
+            addr = self.value(t, "address", "int", data=t.text)
+            return self.value(t, "record", sig, addr)
         if isinstance(expr, ast.Call):
             result = self.call(expr)
             if result is None:
@@ -479,6 +489,17 @@ class Lowerer:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")
         args = [self.expression(arg) for arg in expr.args]
+        local = self.lookup(t, optional=True)
+        if local and self.types[local.reg].startswith("fn["):
+            result, *params = parts(self.types[local.reg])[1]
+            if len(params) != len(args):
+                raise Diagnostic(t, "wrong callback argument count")
+            for arg, reg, typ in zip(expr.args, args, params):
+                self.expect_type(arg.token, reg, typ)
+            if result == "void":
+                self.emit(t, "invoke", local.reg, *args)
+                return None
+            return self.value(t, "invoke", result, local.reg, *args)
         if name in BUILTINS:
             signature, result = BUILTINS[name]
             op, data = name, None

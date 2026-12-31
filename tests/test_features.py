@@ -110,3 +110,13 @@ class FeatureTests(unittest.TestCase):
         """, b"true\nfile read error\n1\n9\n")
         self.reject("fn main(){ let n = Option::<int>.None?; }",
                     "fn f() -> Result<int,int> { let x = try_read_file(\"x\")?; return Result::<int,int>.Ok(1); } fn main(){}")
+
+    def test_callback(self):
+        self.compare("""
+            fn add(x:int) -> int { return x+1; }
+            fn pick() -> fn(int) -> int { return add; }
+            fn twice(f:fn(int)->int, n:int) -> int { return f(f(n)); }
+            fn main(){ let f = pick(); print(twice(f,40)); }
+        """, b"42\n")
+        self.reject("fn f(n:int){} fn main(){ let g = f; g(true); }",
+                    "fn f(){} fn main(){ let g:fn()->int = f; }")

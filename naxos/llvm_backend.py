@@ -378,11 +378,21 @@ class FunctionEmitter:
                         args.append(b.zext(value, I32) if typ == "bool" else value)
                 raw = self.runtime(data, *args)
                 return b.icmp_unsigned("!=", raw, I32(0)) if result == "bool" else raw
-            case "call":
+            case "address":
+                return b.ptrtoint(self.module.functions[data], I64)
+            case "call" | "invoke":
                 depth = self.func.args[0]
                 self.guard(inst, b.icmp_unsigned(">=", depth, I32(MAX_DEPTH)),
                            "call depth limit exceeded")
-                result = b.call(self.module.functions[data], [b.add(depth, I32(1)), *values])
+                if op == "invoke":
+                    ret = VOID if inst.dst is None else self.module.type_of(self.fn.types[inst.dst])
+                    signature = ir.FunctionType(ret, [I32, *(v.type for v in values[1:])])
+                    address = b.load(b.bitcast(x, I64.as_pointer()))
+                    target = b.inttoptr(address, signature.as_pointer())
+                    values = values[1:]
+                else:
+                    target = self.module.functions[data]
+                result = b.call(target, [b.add(depth, I32(1)), *values])
                 ok = self.func.append_basic_block("resume")
                 b.cbranch(b.load(self.module.failed), self.abort, ok)
                 b.position_at_end(ok)

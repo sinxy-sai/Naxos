@@ -85,6 +85,8 @@ fn operation(f: Function, op: Op) -> str {
         return "num(" + op.data + ")";
     }
     if k == "copy" { return a; }
+    if k == "address" { return "num((intptr_t)&fn" + text(f.mod.ids[op.data]) + ")"; }
+    if k == "invoke" { return "invoke((V[]){" + a + "})"; }
     if k == "extern" { return external_call(f, op); }
     if k == "call" || k == "record" {
         let mut args = "NULL";
@@ -139,7 +141,7 @@ fn operation(f: Function, op: Op) -> str {
 fn instruction(f: Function, op: Op) {
     let k = op.code;
     // Update before potentially failing operations, including calls (depth limit).
-    if k == "call" || k == "/" || k == "%" || k == "load" || k == "store" ||
+    if k == "invoke" || k == "call" || k == "/" || k == "%" || k == "load" || k == "store" ||
        k == "read_into" || k == "record" || k == "container" || k == "concat" || builtin(k) {
         write("site(file," + text(op.tok.line) + "," + text(op.tok.column) + "); ");
     }
