@@ -638,9 +638,72 @@ fn value(f: Function, n: Node) -> int {
     return produce(f, n, "const", t, vec[int](), s);
 }
 
+fn lower_match(f: Function, n: Node) -> bool {
+    let obj = value(f, n.kids[0]);
+    let t = typ(f, obj);
+    let decls = f.mod.decls;
+    if !has(decls, head(t)) || decls[head(t)].tag != "enum" {
+        reject(f, n, "expected an enum");
+        return false;
+    }
+    let d = decls[head(t)];
+    let actual = bindings_for(d, t);
+    let mut tag = obj;
+    if boxed(d) { tag = produce(f, n, "getfield", "int", one(obj), "0"); }
+    let seen = map[bool]();
+    let exits = vec[Op]();
+    let mut left = len(d.kids);
+    let mut live = false;
+    for i in 1..len(n.kids) {
+        let arm = n.kids[i];
+        let mut fields = vec[Node]();
+        let mut skip = len(f.ops);
+        if left == 0 || has(seen, arm.value) {
+            reject(f, arm, "unreachable match arm");
+            return false;
+        }
+        if arm.value == "_" { left = 0; }
+        else {
+            let mut j = 0;
+            while j < len(d.kids) && d.kids[j].value != arm.value { j += 1; }
+            if j == len(d.kids) { reject(f, arm, "unknown variant"); return false; }
+            fields = d.kids[j].kids;
+            seen[arm.value] = true;
+            left -= 1;
+            if left > 0 {
+                let num = produce(f, arm, "const", typ(f, tag), vec[int](), text(j));
+                let ok = produce(f, arm, "==", "bool", two(tag, num), "");
+                skip = len(f.ops);
+                emit(f, arm, "br_false", -1, one(ok), "");
+            }
+        }
+        if len(fields) + 1 != len(arm.kids) {
+            reject(f, arm, "wrong number of bindings");
+            return false;
+        }
+        let base = len(f.locals);
+        for j in 0..len(fields) {
+            let name = arm.kids[j];
+            if name.value != "_" {
+                let dst = bind(f, name, base, subst(fields[j].value, actual), false);
+                emit(f, name, "getfield", dst, one(obj), text(j + 1));
+            }
+        }
+        if lower_block(f, arm.kids[len(fields)], base) {
+            live = true;
+            if left > 0 { push(exits, emit(f, arm, "jump", -1, vec[int](), "")); }
+        }
+        if left > 0 { f.ops[skip].data = text(len(f.ops)); }
+    }
+    if left > 0 { reject(f, n, "non-exhaustive match"); }
+    for op in exits { op.data = text(len(f.ops)); }
+    return live;
+}
+
 fn lower_statement(f: Function, n: Node, base: int) -> bool {
     let k = n.tag;
     let items = n.kids;
+    if k == "match" { return lower_match(f, n); }
     if k == "let" || k == "mut" {
         let r = value(f, items[1]);
         if items[0].value != "" { require(f, n, r, resolve_type(f, items[0].value)); }
