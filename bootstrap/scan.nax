@@ -142,6 +142,21 @@ fn scan(s: str) -> vec[Tok] {
             push(tokens,token(start,category,slice(s,start,i)));
             continue;
         }
+        if c == 39 {
+            if i >= n || s[i] == 10 || s[i] == 39 { return invalid(s,start,"expected character"); }
+            let mut raw = character(s,i);
+            if s[i] == 92 {
+                if i+1 >= n || !contains("nrt0\\'",s[i+1]) { return invalid(s,start,"bad escape"); }
+                raw = slice(s,i,i+2);
+            }
+            i += len(raw);
+            if i >= n || s[i] != 39 { return invalid(s,start,"expected one character"); }
+            if raw == "\"" { raw = "\\\""; }
+            if raw == "\\'" { raw = "'"; }
+            push(tokens,token(start,"character","\"" + raw + "\""));
+            i += 1;
+            continue;
+        }
         if c == 34 {
             let mut bad = -1;
             while i < n && s[i] != 34 && s[i] != 10 {

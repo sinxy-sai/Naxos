@@ -410,3 +410,7 @@ match 对 int、str 和 bool 支持字面量模式，最后用 _ 兜底。枚举
 ### 自定义键与集合
 
 std/collections.nax 提供有序 Map<K,V>、Set<K> 和双栈 Queue<T>。构造时传入相等函数，如 c::Map(vec[int](),vec[str](),eq)。前两者保持插入顺序，查找为线性时间。字符串键的内置 map[V] 仍使用哈希表。get 和 dequeue 返回 Option。
+
+### 字符、UTF-8 与插值
+
+单引号字符如 '中' 的类型为 char。stringify 可将 char、int 和 str 转成字符串。f"你好 {name}" 插入同一作用域的变量。std/unicode.nax 提供严格 UTF-8 encode 和 decode，错误返回 None。byte_str 取参数低八位构造原始字节。

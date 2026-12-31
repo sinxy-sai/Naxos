@@ -127,6 +127,27 @@ fn precedence(op: str) -> int {
     return 0;
 }
 
+fn interpolate(p: Cursor, t: Tok) -> Node {
+    let raw = t.raw;
+    let mut start = 1;
+    let mut out = node(t,"string","\"\"");
+    let mut i = start;
+    while i < len(raw)-1 {
+        if raw[i] != 123 { i += 1; continue; }
+        let lit = node(t,"string","\"" + slice(raw,start,i) + "\"");
+        out = child(child(node(t,"binary","+"),out),lit);
+        start = i+1;
+        while i < len(raw)-1 && raw[i] != 125 { i += 1; }
+        if i == len(raw)-1 || i == start { parse_error(p,t,"expected interpolation name"); return out; }
+        let var = node(t,"name",slice(raw,start,i));
+        let part = child(node(t,"call","stringify"),var);
+        out = child(child(node(t,"binary","+"),out),part);
+        i += 1;
+        start = i;
+    }
+    return child(child(node(t,"binary","+"),out),node(t,"string","\"" + slice(raw,start,len(raw))));
+}
+
 fn prefix(p: Cursor) -> Node {
     let t = take(p);
     let k = t.kind;
@@ -167,7 +188,10 @@ fn prefix(p: Cursor) -> Node {
             while accept(p, ",") { child(e, expression(p, 1)); }
         }
         need(p, ")");
+    } else if k == "character" {
+        e.tag = "character";
     } else if k == "name" {
+        if t.raw == "f" && peek(p).kind == "string" { return interpolate(p,take(p)); }
         if accept(p, ":") {
             need(p, ":");
             e.value = type_args(p, e.value);

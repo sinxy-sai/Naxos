@@ -404,3 +404,20 @@ class FeatureTests(unittest.TestCase):
                 match q.dequeue() { Some(n)=>{print(n);} None=>{} }
             }
         """, b"false\ntrue\nc\nfalse\n2\n0\n2\n")
+
+    def test_unicode(self):
+        self.compare("""
+            import "std/unicode.nax" as u;
+            fn main(){
+                let c:char='中';
+                let n=42;
+                print(f"x{c}={n}!");
+                print(c=='中');
+                match u::decode("中😀") {
+                    Some(xs)=>{ print(xs[1]); } None=>{}
+                }
+                match u::encode(0x1f600) { Some(s)=>{ print(s); } None=>{} }
+                match u::decode(byte_str(255)) { Some(xs)=>{} None=>{print(0);} }
+            }
+        """, "x中=42!\ntrue\n128512\n😀\n0\n".encode())
+        self.reject("fn main(){ let x:char='ab'; }")

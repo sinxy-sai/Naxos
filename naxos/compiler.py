@@ -18,6 +18,8 @@ BUILTINS = {
     "push": (((), ()), "void"),
     "pop": (((),), "int"),
     "remove": (((), ("str",)), "bool"),
+    "byte_str": ((("int",),), "str"),
+    "stringify": ((("str", "int", "char"),), "str"),
     "rune_count": ((("str",),), "int"),
     "to_float": ((NUMBERS,), "float"),
     "to_int": ((NUMBERS,), "int"),
@@ -536,7 +538,10 @@ class Lowerer:
             typ = {int: "int", float: "float", bool: "bool", bytes: "str"}[type(expr.value)]
             if typ == "int" and expr.value >= 2**63:
                 raise Diagnostic(t, "integer literal out of range")
-            return self.value(t, "const", typ, data=expr.value)
+            reg = self.value(t, "const", typ, data=expr.value)
+            if t.kind == "character":
+                return self.value(t, "copy", "char", reg)
+            return reg
         if isinstance(expr, ast.Name):
             local = self.lookup(t, optional=True)
             if local:
@@ -596,7 +601,7 @@ class Lowerer:
         if op in ("==", "!="):
             if self.context.boxed(self.types[left]):
                 raise Diagnostic(t, "cannot compare data enums")
-            self.expect_type(t, left, "int", "bool", "str", "float", *INTEGERS[1:], *REALS[1:], *self.context.enums)
+            self.expect_type(t, left, "int", "bool", "str", "char", "float", *INTEGERS[1:], *REALS[1:], *self.context.enums)
             self.expect_type(t, right, self.types[left])
             return self.value(t, op, "bool", left, right)
         if op == "+" and self.types[left] == "str":
@@ -691,6 +696,12 @@ class Lowerer:
                 self.emit(t, "invoke", callback, *args)
                 return None
             return self.value(t, "invoke", result, callback, *args)
+        if name in ("print", "write") and len(args) == 1 and self.types[args[0]] == "char":
+            args[0] = self.value(t, "copy", "str", args[0])
+        if name == "stringify" and len(args) == 1:
+            self.expect_type(t, args[0], "int", "char", "str")
+            op = "text" if self.types[args[0]] == "int" else "copy"
+            return self.value(t, op, "str", args[0])
         if name in BUILTINS:
             signature, result = BUILTINS[name]
             op, data = ("cast" if name in NUMBERS or name in ("to_float", "to_int") else name), None

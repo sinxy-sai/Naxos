@@ -91,7 +91,7 @@ fn floating(t:str) -> bool { return t == "float" || t == "f32" || t == "f64"; }
 
 fn builtin(s: str) -> bool {
     if integral(s) || floating(s) { return true; }
-    return s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
+    return s == "byte_str" || s == "stringify" || s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
            s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
            s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
@@ -290,7 +290,7 @@ fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
         return true;
     }
     if dynamic(t) { return valid_type(m, inner(t), generic); }
-    if has(generic, t) || integral(t) || floating(t) || t == "str" || t == "bool" || t == "[int]" {
+    if has(generic, t) || t == "char" || integral(t) || floating(t) || t == "str" || t == "bool" || t == "[int]" {
         return true;
     }
     let name = head(t);
@@ -513,7 +513,7 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
         if op == "len" && (dynamic(t) || t == "[int]" || t == "str") { return "int"; }
         if op == "pop" && starts(t, "vec[") { return inner(t); }
         if op == "read_file" && t == "str" { return "str"; }
-        if (op == "text" || op == "arg") && t == "int" { return "str"; }
+        if (op == "byte_str" || op == "text" || op == "arg") && t == "int" { return "str"; }
         if op == "ints" && t == "int" { return "[int]"; }
     }
     if count == 2 {
@@ -653,6 +653,17 @@ fn call(f: Function, n: Node) -> int {
         emit(f, n, "read_into", -1, two(args[0], obj), "");
         return obj;
     }
+    if len(args) == 1 {
+        let t = typ(f,args[0]);
+        if (name == "print" || name == "write") && t == "char" {
+            let src = one(args[0]);
+            args[0] = produce(f,n,"copy","str",src,"");
+        }
+        if name == "stringify" {
+            if t == "int" { return produce(f,n,"text","str",args,""); }
+            if t == "char" || t == "str" { return produce(f,n,"copy","str",args,""); }
+        }
+    }
     if builtin(name) { return produce(f, n, name, intrinsic(f, n, args), args, ""); }
     if !has(m.decls, head(name)) { return reject(f, n, "unknown function " + name); }
     let d = m.decls[head(name)];
@@ -754,7 +765,7 @@ fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
     let args = two(a, b);
     if op == "+" && t == "str" { return produce(f, n, "concat", t, args, ""); }
     if op == "==" || op == "!=" {
-        if t == "str" || t == "bool" || integral(t) || floating(t) ||
+        if t == "char" || t == "str" || t == "bool" || integral(t) || floating(t) ||
            (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum" && !boxed(f.mod.decls[head(t)])) {
             return produce(f, n, op, "bool", args, "");
         }
@@ -1009,6 +1020,10 @@ fn value(f: Function, n: Node) -> int {
     }
     if k == "number" { return integer(f, n, false); }
     let mut t = "bool";
+    if k == "character" {
+        let raw = produce(f,n,"const","str",vec[int](),s);
+        return produce(f,n,"copy","char",one(raw),"");
+    }
     if k == "string" { t = "str"; }
     if k == "decimal" { t = "float"; }
     return produce(f, n, "const", t, vec[int](), s);

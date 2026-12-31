@@ -165,6 +165,11 @@ static V op_concat(V a, V b) {
     memcpy((char *)x.p + a.n, b.p, b.n);
     return x;
 }
+static V op_byte_str(V x) {
+    V s = owned(nx_alloc(1, HEAP, false), 1);
+    *(uint8_t *)s.p = (uint8_t)x.i;
+    return s;
+}
 static V op_text(V x) {
     V digits = owned(nx_alloc(20, HEAP, false), 20);
     return op_slice(digits, num(nx_decimal(digits.p, x.i)), num(20));

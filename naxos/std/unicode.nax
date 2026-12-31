@@ -1,0 +1,38 @@
+// Strict UTF-8. Reject surrogates, overlong encodings and truncated sequences.
+pub fn encode(n:int) -> Option<str> {
+    if n < 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { return Option::<str>.None; }
+    if n < 128 { return Option::<str>.Some(byte_str(n)); }
+    let mut x = n;
+    let mut tail = "";
+    let mut limit = 32;
+    let mut first = 192;
+    while true {
+        tail = byte_str(128 | (x & 63)) + tail;
+        x = x >> 6;
+        if x < limit { break; }
+        first += limit;
+        limit = limit >> 1;
+    }
+    return Option::<str>.Some(byte_str(first | x) + tail);
+}
+
+pub fn decode(s:str) -> Option<vec[int]> {
+    let out = vec[int]();
+    let mut i = 0;
+    while i < len(s) {
+        let start = i;
+        let mut n = s[i];
+        i += 1;
+        if n >= 128 {
+            let mut count = 1;
+            if n >= 240 { count = 3; n = n & 7; }
+            else if n >= 224 { count = 2; n = n & 15; }
+            else { n = n & 31; }
+            if i+count > len(s) { return Option::<vec[int]>.None; }
+            for j in 0..count { n = (n << 6) | (s[i] & 63); i += 1; }
+            if encode(n)? != slice(s,start,i) { return Option::<vec[int]>.None; }
+        }
+        push(out,n);
+    }
+    return Option::<vec[int]>.Some(out);
+}

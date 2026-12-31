@@ -169,3 +169,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 泛型方法与组合约束。见语法手册与 tests/test_features.py。
 - 匹配守卫和闭包连用。见语法手册与 tests/test_features.py。
 - 自定义键与集合。见语法手册与 tests/test_features.py。
+- 字符、UTF-8 与插值。见语法手册与 tests/test_features.py。
