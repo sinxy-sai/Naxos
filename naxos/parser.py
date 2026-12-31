@@ -263,7 +263,10 @@ class Parser:
             expr = ast.Literal(token, string_value(token))
         else:
             raise Diagnostic(token, "expected an expression")
-        while self.token.kind in ("[", "."):
+        while self.token.kind in ("[", ".", "?"):
+            if self.token.kind == "?":
+                expr = ast.Try(self.take(), expr)
+                continue
             if self.accept("."):
                 field = self.expect("name")
                 if self.accept("("):

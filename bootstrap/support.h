@@ -159,6 +159,14 @@ static V input(Pair data) {
     return owned(data.p, data.n);
 }
 static V op_read(void) { return input(nx_read(INPUT, HEAP)); }
+static void op_read_into(V path, V obj) {
+    FILE *f = nx_open(path.p, path.n, "rb");
+    if (!f) return;
+    Pair data = nx_file_read(f, INPUT, HEAP);
+    if (data.n < 0 || data.n > INPUT) return;
+    setfield(obj, num(0), 0);
+    setfield(obj, owned(data.p, data.n), 1);
+}
 static V op_read_file(V path) {
     FILE *f = nx_open(path.p, path.n, "rb");
     if (!f) fail("file read error");

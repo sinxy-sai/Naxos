@@ -51,7 +51,12 @@ class Member(Node):
     base: Expr
 
 
-Expr = Literal | Name | Unary | Binary | Call | Index | Member
+@dataclass
+class Try(Node):
+    operand: Expr
+
+
+Expr = Try | Literal | Name | Unary | Binary | Call | Index | Member
 
 
 @dataclass

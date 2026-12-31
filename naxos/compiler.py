@@ -6,6 +6,7 @@ from . import ast
 from .bytecode import Function, Instruction, Program
 from .lexer import Diagnostic, Token
 from .project import Project
+from .parser import Parser
 from .typesys import Types, element, substitute, parts
 
 # Each parameter position lists its accepted types.
@@ -22,6 +23,7 @@ BUILTINS = {
     "read": ((), "str"),
     "argc": ((), "int"),
     "arg": ((("int",),), "str"),
+    "try_read_file": ((("str",),), "Result[str,str]"),
     "read_file": ((("str",),), "str"),
     "write_file": ((("str",), ("str",)), "void"),
     "append_file": ((("str",), ("str",)), "void"),
@@ -49,6 +51,8 @@ def compile_source(source: str, path: str = "<input>") -> Program:
 
 def compile_project(project: Project) -> Program:
     types = Types()
+    for item in Parser("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}").parse():
+        types.define(item)
     for item in project.types:
         try:
             if item.token.text in BUILTINS or item.token.text == "main":
@@ -367,6 +371,20 @@ class Lowerer:
 
     def expression(self, expr: ast.Expr) -> int:
         t = expr.token
+        if isinstance(expr, ast.Try):
+            obj = self.expression(expr.operand)
+            kind, fields = parts(self.types[obj])
+            target, outputs = parts(self.fn.result)
+            if kind not in ("Result", "Option") or target != kind or fields[1:] != outputs[1:]:
+                raise Diagnostic(t, "incompatible propagation and return types")
+            tag = self.value(t, "getfield", "int", obj, data=0)
+            zero = self.value(t, "const", "int", data=0)
+            ok = self.value(t, "==", "bool", tag, zero)
+            skip = self.emit(t, "br_true", ok)
+            # The error variant has the same layout for all success types.
+            self.emit(t, "ret", obj)
+            skip.data = len(self.code)
+            return self.value(t, "getfield", fields[0], obj, data=1)
         if isinstance(expr, ast.Literal):
             typ = {int: "int", float: "float", bool: "bool", bytes: "str"}[type(expr.value)]
             if typ == "int" and expr.value >= 2**63:
@@ -495,6 +513,12 @@ class Lowerer:
         for arg, reg, types in zip(expr.args, args, signature):
             if types:
                 self.expect_type(arg.token, reg, *types)
+        if op == "try_read_file":
+            tag = self.value(t, "const", "int", data=1)
+            error = self.value(t, "const", "str", data=b"file read error")
+            obj = self.value(t, "record", result, tag, error)
+            self.emit(t, "read_into", args[0], obj)
+            return obj
         if result == "void":
             self.emit(t, op, *args, data=data)
             return None

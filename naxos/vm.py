@@ -244,6 +244,16 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     except (OSError, ValueError) as exc:
                         raise Fault("file write error") from exc
                     continue
+                case "read_into":
+                    try:
+                        with open(bytes(a), "rb") as file:
+                            data = file.read(INPUT_LIMIT + 1)
+                    except (ValueError, OSError):
+                        continue
+                    if len(data) <= INPUT_LIMIT:
+                        reserve(len(data))
+                        b[0], b[1] = 0, HeapBytes(data)
+                    continue
                 case "read" | "read_file":
                     try:
                         if op == "read_file":
