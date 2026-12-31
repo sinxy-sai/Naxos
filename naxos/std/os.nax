@@ -1,0 +1,10 @@
+import "std/host.nax" as host;
+extern fn ffi_nx_env(key:str) -> int;
+extern fn ffi_nx_cwd() -> int;
+pub fn env(key:str) -> Option<str> { return host::take(ffi_nx_env(key)); }
+pub fn cwd() -> Option<str> { return host::take(ffi_nx_cwd()); }
+pub fn args() -> vec[str] {
+    let out = vec[str]();
+    for i in 0..argc() { push(out,arg(i)); }
+    return out;
+}

@@ -150,7 +150,7 @@ fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[
         if depth == 0 && isolated && tokens[i+1].kind == "name" &&
            (t.kind == "fn" || t.kind == "struct" || t.kind == "enum" || t.kind == "trait") {
             let name = tokens[i+1].raw;
-            if name != "main" {
+            if name != "main" && (i == 0 || tokens[i-1].kind != "extern") {
                 names[name] = prefix + name;
                 if i > 0 && tokens[i-1].kind == "pub" { m.exports[path][name] = names[name]; }
             }

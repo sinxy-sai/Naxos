@@ -1,0 +1,5 @@
+extern fn ffi_nx_time(monotonic:bool) -> int;
+extern fn ffi_nx_sleep(ms:int) -> bool;
+pub fn unix_ms() -> int { return ffi_nx_time(false); }
+pub fn monotonic_ms() -> int { return ffi_nx_time(true); }
+pub fn sleep_ms(ms:int) -> bool { return ffi_nx_sleep(ms); }

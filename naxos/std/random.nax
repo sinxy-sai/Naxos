@@ -1,0 +1,20 @@
+// Seeded Park-Miller generator for reproducible tests and simulations.
+pub struct Generator { state:int }
+pub fn seeded(seed:int) -> Generator {
+    let mut x = seed % 2147483646;
+    if x < 0 { x += 2147483646; }
+    return Generator(x+1);
+}
+impl Generator {
+    fn next(self:Generator) -> int {
+        self.state = (self.state*48271) % 2147483647;
+        return self.state-1;
+    }
+    fn below(self:Generator, bound:int) -> Option<int> {
+        if bound<1 || bound>2147483646 { return Option::<int>.None; }
+        let ceiling = 2147483646 - (2147483646 % bound);
+        let mut x = self.next();
+        while x>=ceiling { x = self.next(); }
+        return Option::<int>.Some(x % bound);
+    }
+}

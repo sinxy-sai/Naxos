@@ -1,0 +1,35 @@
+import "std/string.nax" as strings;
+
+pub fn normalize(path:str) -> str {
+    let s = strings::replace(path,"\\","/");
+    let root = strings::starts_with(s,"/");
+    let parts = vec[str]();
+    for x in strings::split(s,"/") {
+        if x == "" || x == "." { continue; }
+        if x == ".." {
+            if len(parts)>0 && parts[len(parts)-1]!=".." { pop(parts); continue; }
+            if root { continue; }
+        }
+        push(parts,x);
+    }
+    let out = strings::join(parts,"/");
+    if root { return "/"+out; }
+    if out == "" { return "."; }
+    return out;
+}
+pub fn join(a:str,b:str) -> str {
+    if len(a)==0 || strings::starts_with(b,"/") { return normalize(b); }
+    return normalize(a+"/"+b);
+}
+pub fn basename(path:str) -> str {
+    let parts = strings::split(normalize(path),"/");
+    return parts[len(parts)-1];
+}
+pub fn dirname(path:str) -> str {
+    let s = normalize(path);
+    let mut i = len(s);
+    while i>0 && s[i-1]!=47 { i-=1; }
+    if i==0 { return "."; }
+    if i==1 { return "/"; }
+    return s[0..i-1];
+}

@@ -21,6 +21,8 @@ def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="naxos", description="Naxos language tools")
     parser.add_argument("--version", action="version", version=f"Naxos {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    host = commands.add_parser("host", help="build the optional system library")
+    host.add_argument("-o", "--output", type=Path, required=True)
     fmt = commands.add_parser("fmt", help="format a source file or directory")
     fmt.add_argument("source", type=Path)
     fmt.add_argument("--check", action="store_true", help="report files without changing them")
@@ -107,6 +109,15 @@ def run_tests(path, mode, compiler=None):
 
 
 def dispatch(args) -> int:
+    if args.command == "host":
+        from importlib.resources import as_file, files
+        from .native import linker
+        with as_file(files("naxos").joinpath("host.c")) as src:
+            # Windows loads explicit DLLs without searching the compiler's PATH.
+            # Link MinGW TLS support into the library so ctypes needs no sidecars.
+            flags = ["-static", "-static-libgcc"] if os.name == "nt" else []
+            return subprocess.call([linker(), "-std=c11", "-shared", *flags, "-O2", "-fPIC",
+                                    str(src), "-o", str(args.output)])
     if args.command == "fmt":
         from .formatter import format_files
         return format_files(args.source, args.check)

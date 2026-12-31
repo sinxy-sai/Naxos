@@ -422,3 +422,7 @@ attempt 接收无参数且有返回值的函数，成功得到 Ok(value)，运�
 ### 六个基础模块的扩展
 
 math 增加 gcd、取整与均值，string 支持查找、前后缀和 ASCII 大小写，convert 支持布尔解析和 2 到 36 进制格式化。collections 增加 filter、fold、reverse。fs 增加按行读取与可恢复写入。test 增加浮点容差与运行时错误断言。
+
+### 系统库、时间、路径和随机数
+
+std/time.nax 提供 Unix 毫秒、单调时钟与休眠，std/os.nax 读取环境、参数和工作目录。使用系统库前执行 naxos host -o host.so，run 或 build 时显式传 --lib ./host.so（Windows 使用 host.dll）。需要 C11 编译器。std/path.nax 使用 / 做词法路径解析，std/random.nax 生成可重复的模拟数据，两者无需系统库。
