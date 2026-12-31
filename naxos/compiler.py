@@ -6,7 +6,7 @@ from . import ast
 from .bytecode import Function, Instruction, Program
 from .lexer import Diagnostic, Token
 from .project import Project
-from .typesys import Types, element, substitute
+from .typesys import Types, element, substitute, parts
 
 # Each parameter position lists its accepted types.
 BUILTINS = {
@@ -59,7 +59,7 @@ def compile_project(project: Project) -> Program:
     for name, fields in types.records.items():
         for token, typ in fields:
             try:
-                types.validate(token, typ)
+                types.validate(token, typ, types.params[name])
             except Diagnostic as exc:
                 project.report(exc)
     for fn in project.functions:
@@ -288,7 +288,7 @@ class Lowerer:
     def member(self, expr: ast.Member) -> tuple[int, int, str]:
         base = self.expression(expr.base)
         typ = self.types[base]
-        for i, (name, field) in enumerate(self.context.records.get(typ, [])):
+        for i, (name, field) in enumerate(self.context.fields(typ)):
             if name.text == expr.token.text:
                 return base, i, field
         raise Diagnostic(expr.token, f"unknown field '{expr.token.text}' on {typ}")
@@ -321,8 +321,8 @@ class Lowerer:
             base, index, typ = self.index_args(expr)
             return self.value(t, "load", typ, base, index)
         if isinstance(expr, ast.Member):
-            if isinstance(expr.base, ast.Name) and expr.base.token.text in self.context.enums:
-                name = expr.base.token.text
+            if isinstance(expr.base, ast.Name) and parts(expr.base.token.text)[0] in self.context.enums:
+                name = self.resolve(t, expr.base.token.text)
                 variants = self.context.enums[name]
                 if t.text not in variants:
                     raise Diagnostic(t, f"unknown variant '{t.text}' on {name}")
@@ -395,8 +395,9 @@ class Lowerer:
                     self.expect_type(t, args[1], elem)
                 if name == "pop":
                     result = elem
-        elif name in self.context.records:
-            signature = tuple((typ,) for _, typ in self.context.records[name])
+        elif parts(name)[0] in self.context.records:
+            name = self.context.construct(t, substitute(name, self.actual), [self.types[a] for a in args])
+            signature = tuple((typ,) for _, typ in self.context.fields(name))
             result, op, data = name, "record", None
         elif name in self.context.functions:
             fn = self.context.functions[name]

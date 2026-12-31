@@ -1,0 +1,61 @@
+"""Exercise each extension in the Python and independent Naxos frontends."""
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from naxos.compiler import compile_source
+from naxos.lexer import Diagnostic
+from tests.test_backends import invoke, MODES
+from tests.test_bootstrap import COMPILER, HOST_SUPPORTED, decode, run_vm
+
+
+class FeatureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.folder = Path(tmp.name)
+        cls.src = cls.folder / "feature.nax"
+        cls.seed = cls.folder / "compiler.exe"
+        subprocess.run([sys.executable, "-m", "naxos", "build", COMPILER, "-O1", "-o", cls.seed],
+                       check=True, stdout=subprocess.PIPE, timeout=180)
+
+    def compare(self, source, expected):
+        self.src.write_text(source, "utf-8", newline="\n")
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                self.assertEqual(invoke("run", self.src, "--mode", mode), (0, expected, b""))
+        rows = subprocess.check_output([self.seed, "bytecode", self.src], timeout=20)
+        self.assertEqual(run_vm(decode(rows)), (0, expected, b""))
+        if HOST_SUPPORTED:
+            exe = self.folder / "native"
+            subprocess.run(["sh", "bootstrap/build.sh", self.seed, self.src, exe], check=True, timeout=60)
+            self.assertEqual(subprocess.check_output([exe], timeout=10), expected)
+
+    def reject(self, *sources):
+        for source in sources:
+            with self.subTest(source=source):
+                with self.assertRaises(Diagnostic):
+                    compile_source(source)
+                self.src.write_text(source, "utf-8")
+                proc = subprocess.run([self.seed, "check", self.src], capture_output=True, timeout=10)
+                self.assertEqual((proc.returncode, proc.stderr), (1, b""))
+                self.assertIn(b"error:", proc.stdout)
+
+    def test_nominal(self):
+        self.compare("""
+            struct Box<T> { value: T }
+            enum Flag<T> { On, Off }
+            fn get<T>(b: Box<T>) -> T { return b.value; }
+            fn main() {
+                let box: Box<Box<int>> = Box(Box::<int>(4));
+                print(get(get(box)));
+                print(Flag::<str>.Off != Flag::<str>.On);
+            }
+        """, b"4\ntrue\n")
+        self.reject("struct B<T> { a:T } fn main(){ let b = B::<bool>(1); }",
+                    "enum E<T>{ A } fn main(){ print(E::<int>.A == E::<str>.A); }",
+                    "struct B<T>{ a:T } fn main(){ let b: B = B(1); }")

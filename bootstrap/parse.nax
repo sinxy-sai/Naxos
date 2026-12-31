@@ -3,10 +3,10 @@
 import "scan.nax";
 
 struct Cursor { src: str, tokens: vec[Tok], pos: int, bad: bool }
-struct Node { tag: str, value: str, tok: Tok, kids: vec[Node] }
+struct Node { tag: str, value: str, tok: Tok, kids: vec[Node], generic: vec[str] }
 
 fn node(t: Tok, tag: str, value: str) -> Node {
-    return Node(tag, value, t, vec[Node]());
+    return Node(tag, value, t, vec[Node](), vec[str]());
 }
 
 fn child(n: Node, item: Node) -> Node {
@@ -48,6 +48,22 @@ fn need(p: Cursor, kind: str) -> Tok {
     return t;
 }
 
+fn type_args(p: Cursor, name: str) -> str {
+    need(p, "<");
+    let mut out = name + "[" + parse_type(p);
+    while accept(p, ",") { out += "," + parse_type(p); }
+    need(p, ">");
+    return out + "]";
+}
+
+fn type_params(p: Cursor, n: Node) {
+    if accept(p, "<") {
+        push(n.generic, need(p, "name").raw);
+        while accept(p, ",") { push(n.generic, need(p, "name").raw); }
+        need(p, ">");
+    }
+}
+
 fn parse_type(p: Cursor) -> str {
     let t = take(p);
     let k = t.kind;
@@ -63,6 +79,7 @@ fn parse_type(p: Cursor) -> str {
         return k + "[" + inner + "]";
     }
     if k == "name" || k == "int" || k == "str" || k == "bool" || k == "float" {
+        if peek(p).kind == "<" { return type_args(p, t.raw); }
         return t.raw;
     }
     parse_error(p, t, "expected a type");
@@ -88,6 +105,10 @@ fn prefix(p: Cursor) -> Node {
         e = expression(p, 1);
         need(p, ")");
     } else if k == "name" {
+        if accept(p, ":") {
+            need(p, ":");
+            e.value = type_args(p, e.value);
+        }
         if accept(p, "(") {
             e.tag = "call";
             if peek(p).kind != ")" {
@@ -225,12 +246,15 @@ fn declaration(p: Cursor) -> Node {
     }
     if accept(p, "struct") {
         let name = need(p, "name");
+        let d = node(name, "struct", name.raw);
+        type_params(p, d);
         need(p, "{");
-        return child(node(name, "struct", name.raw), params(p, "}"));
+        return child(d, params(p, "}"));
     }
     if accept(p, "enum") {
         let name = need(p, "name");
         let e = node(name, "enum", name.raw);
+        type_params(p, e);
         need(p, "{");
         while true {
             let variant = need(p, "name");

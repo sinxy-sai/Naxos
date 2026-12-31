@@ -1,5 +1,6 @@
 """Recursive-descent statements and precedence-climbing expressions."""
 
+from dataclasses import replace
 import math
 
 from . import ast
@@ -45,16 +46,18 @@ class Parser:
             try:
                 if self.accept("struct"):
                     name = self.expect("name")
+                    generics = self.generics()
                     self.expect("{")
-                    items.append(ast.Record(name, self.parameters("}")))
+                    items.append(ast.Record(name, self.parameters("}"), generics))
                 elif self.accept("enum"):
                     name = self.expect("name")
+                    generics = self.generics()
                     self.expect("{")
                     variants = [self.expect("name")]
                     while self.accept(","):
                         variants.append(self.expect("name"))
                     self.expect("}")
-                    items.append(ast.Enum(name, variants))
+                    items.append(ast.Enum(name, variants, generics))
                 elif self.accept("import"):
                     token = self.expect("string")
                     self.expect(";")
@@ -74,12 +77,7 @@ class Parser:
         external = self.accept("extern")
         self.expect("fn")
         name = self.expect("name")
-        generics = []
-        if self.accept("<"):
-            generics.append(self.expect("name"))
-            while self.accept(","):
-                generics.append(self.expect("name"))
-            self.expect(">")
+        generics = self.generics()
         self.expect("(")
         params = self.parameters(")")
         result = "void"
@@ -89,6 +87,23 @@ class Parser:
             self.expect(";")
             return ast.Function(name, params, result, [], tuple(generics), True)
         return ast.Function(name, params, result, self.block(), tuple(generics))
+
+    def generics(self):
+        if not self.accept("<"):
+            return ()
+        names = [self.expect("name")]
+        while self.accept(","):
+            names.append(self.expect("name"))
+        self.expect(">")
+        return tuple(names)
+
+    def application(self, name):
+        self.expect("<")
+        parts = [self.value_type()]
+        while self.accept(","):
+            parts.append(self.value_type())
+        self.expect(">")
+        return name + "[" + ",".join(parts) + "]"
 
     def parameters(self, end: str) -> list[tuple[Token, str]]:
         params = []
@@ -104,7 +119,8 @@ class Parser:
 
     def value_type(self) -> str:
         if self.token.kind in ("int", "bool", "str", "float", "name"):
-            return self.take().text
+            name = self.take().text
+            return self.application(name) if self.token.kind == "<" else name
         if self.token.kind in ("vec", "map"):
             kind = self.take().kind
             self.expect("[")
@@ -185,6 +201,9 @@ class Parser:
             expr = self.expression()
             self.expect(")")
         elif self.accept("name"):
+            if self.accept(":"):
+                self.expect(":")
+                token = replace(token, text=self.application(token.text))
             if self.accept("("):
                 args = []
                 if self.token.kind != ")":

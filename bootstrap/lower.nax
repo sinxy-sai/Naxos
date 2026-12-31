@@ -36,16 +36,51 @@ fn dynamic(t: str) -> bool { return starts(t, "vec[") || starts(t, "map["); }
 
 fn inner(t: str) -> str { return slice(t, 4, len(t) - 1); }
 
-fn resolve_type(f: Function, t: str) -> str {
-    if dynamic(t) { return slice(t, 0, 4) + resolve_type(f, inner(t)) + "]"; }
-    if has(f.actual, t) { return f.actual[t]; }
+fn head(t: str) -> str {
+    for i in 1..len(t) {
+        if t[i] == 91 { return slice(t, 0, i); }
+    }
     return t;
 }
 
+fn arguments_of(t: str) -> vec[str] {
+    let out = vec[str]();
+    let mut start = len(head(t)) + 1;
+    let mut level = 0;
+    for i in start..len(t) {
+        if (t[i] == 44 || t[i] == 93) && level == 0 {
+            push(out, slice(t, start, i));
+            start = i + 1;
+        } else if t[i] == 91 { level += 1; }
+        else if t[i] == 93 { level -= 1; }
+    }
+    return out;
+}
+
+fn subst(t: str, bindings: map[str]) -> str {
+    if len(bindings) == 0 { return t; }
+    if has(bindings, t) { return bindings[t]; }
+    let mut out = head(t);
+    if out == t { return t; }
+    let mut sep = "[";
+    for a in arguments_of(t) {
+        out += sep + subst(a, bindings);
+        sep = ",";
+    }
+    return out + "]";
+}
+
+fn resolve_type(f: Function, t: str) -> str { return subst(t, f.actual); }
+
+fn bindings_for(d: Node, t: str) -> map[str] {
+    let out = map[str]();
+    let args = arguments_of(t);
+    for i in 0..len(args) { out[d.generic[i]] = args[i]; }
+    return out;
+}
+
 fn known(m: Module, t: str) -> bool {
-    if dynamic(t) { return known(m, inner(t)); }
-    return t == "int" || t == "float" || t == "str" || t == "bool" || t == "[int]" ||
-           (has(m.decls, t) && (m.decls[t].tag == "struct" || m.decls[t].tag == "enum"));
+    return valid_type(m, t, map[bool]());
 }
 
 fn builtin(s: str) -> bool {
@@ -146,7 +181,17 @@ fn load_module(m: Module, path: str, entry: bool) {
 // Validate unused declarations as well as signatures reached by calls.
 fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
     if dynamic(t) { return valid_type(m, inner(t), generic); }
-    return has(generic, t) || known(m, t);
+    if has(generic, t) || t == "int" || t == "float" || t == "str" || t == "bool" || t == "[int]" {
+        return true;
+    }
+    let name = head(t);
+    if !has(m.decls, name) { return false; }
+    let d = m.decls[name];
+    if d.tag != "struct" && d.tag != "enum" { return false; }
+    let args = arguments_of(t);
+    if len(args) != len(d.generic) { return false; }
+    for a in args { if !valid_type(m, a, generic) { return false; } }
+    return true;
 }
 
 fn check_external(m: Module, path: str, d: Node) {
@@ -170,14 +215,18 @@ fn validate_signatures(m: Module) {
     while i < len(m.declarations) && !m.bad {
         let d = m.declarations[i];
         i = i + 1;
-        if d.tag == "enum" { continue; }
         let path = m.paths[d.value];
         if d.tag == "extern" {
             check_external(m, path, d);
             continue;
         }
-        let mut fields = d.kids[0].kids;
         let generic = map[bool]();
+        for param in d.generic {
+            if has(generic, param) || param == d.value { problem(m, path, d, "invalid generic parameter"); }
+            generic[param] = true;
+        }
+        if d.tag == "enum" { continue; }
+        let mut fields = d.kids[0].kids;
         if d.tag == "fn" {
             let names = d.kids[0].kids;
             let mut k = 0;
@@ -302,17 +351,27 @@ fn intrinsic(f: Function, n: Node, args: vec[int]) -> str {
     return "void";
 }
 
-fn infer(f: Function, d: Node, args: vec[int], param: str) -> str {
-    let mut i = 0;
-    while i < len(args) {
-        let mut pattern = d.kids[1].kids[i].kids[0].value;
-        let mut actual = typ(f, args[i]);
-        while dynamic(pattern) && starts(actual, slice(pattern, 0, 4)) {
-            pattern = inner(pattern);
-            actual = inner(actual);
+fn infer_part(pattern: str, actual: str, param: str) -> str {
+    if pattern == param { return actual; }
+    if head(pattern) == head(actual) && pattern != actual {
+        let a = arguments_of(pattern);
+        let b = arguments_of(actual);
+        if len(a) == len(b) {
+            for j in 0..len(a) {
+                let t = infer_part(a[j], b[j], param);
+                if t != "" { return t; }
+            }
         }
-        if pattern == param { return actual; }
-        i = i + 1;
+    }
+    return "";
+}
+
+fn infer(f: Function, d: Node, args: vec[int], param: str) -> str {
+    let mut index = 1;
+    if d.tag == "struct" { index = 0; }
+    for i in 0..len(args) {
+        let t = infer_part(d.kids[index].kids[i].kids[0].value, typ(f, args[i]), param);
+        if t != "" { return t; }
     }
     return "";
 }
@@ -326,18 +385,33 @@ fn call(f: Function, n: Node) -> int {
         i = i + 1;
     }
     if m.bad { return -1; }
-    let name = n.value;
+    let mut name = resolve_type(f, n.value);
     if builtin(name) { return produce(f, n, name, intrinsic(f, n, args), args, ""); }
-    if !has(m.decls, name) { return reject(f, n, "unknown function " + name); }
-    let d = m.decls[name];
+    if !has(m.decls, head(name)) { return reject(f, n, "unknown function " + name); }
+    let d = m.decls[head(name)];
+    if d.tag != "struct" && name != head(name) { return reject(f, n, "unexpected type arguments"); }
     if d.tag == "enum" { return reject(f, n, "cannot call enum"); }
     let mut params = d.kids[0].kids;
     if d.tag != "struct" { params = d.kids[1].kids; }
     if len(params) != len(args) { return reject(f, n, "wrong argument count"); }
     if d.tag == "struct" || d.tag == "extern" {
+        if d.tag == "struct" {
+            if name == d.value && len(d.generic) > 0 {
+                let mut sep = "[";
+                for g in d.generic {
+                    let t = infer(f, d, args, g);
+                    if t == "" { return reject(f, n, "cannot infer type"); }
+                    name += sep + t;
+                    sep = ",";
+                }
+                name += "]";
+            }
+            if !known(m, name) { return reject(f, n, "invalid record type"); }
+        }
+        let bindings = bindings_for(d, name);
         i = 0;
         while i < len(args) {
-            require(f, n, args[i], params[i].kids[0].value);
+            require(f, n, args[i], subst(params[i].kids[0].value, bindings));
             i = i + 1;
         }
         if d.tag == "extern" { return produce(f, n, "extern", d.kids[2].value, args, name); }
@@ -398,7 +472,7 @@ fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
     if op == "+" && t == "str" { return produce(f, n, "concat", t, args, ""); }
     if op == "==" || op == "!=" {
         if t == "str" || t == "bool" || t == "int" || t == "float" ||
-           (has(f.mod.decls, t) && f.mod.decls[t].tag == "enum") {
+           (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum") {
             return produce(f, n, op, "bool", args, "");
         }
     } else if t == "int" || (t == "float" && op != "%") {
@@ -418,13 +492,15 @@ fn assigned(f: Function, stmt: Node, old: int) -> int {
 fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     let base = n.kids[0];
     let decls = f.mod.decls;
-    if n.tag == "member" && base.tag == "name" && has(decls, base.value) &&
-       decls[base.value].tag == "enum" && !store {
-        let items = decls[base.value].kids;
+    if n.tag == "member" && base.tag == "name" && has(decls, head(base.value)) &&
+       decls[head(base.value)].tag == "enum" && !store {
+        let kind = resolve_type(f, base.value);
+        if !known(f.mod, kind) { return reject(f, n, "invalid enum type"); }
+        let items = decls[head(base.value)].kids;
         let mut i = 0;
         while i < len(items) {
             if items[i].value == n.value {
-                return produce(f, n, "const", base.value, vec[int](), text(i));
+                return produce(f, n, "const", kind, vec[int](), text(i));
             }
             i = i + 1;
         }
@@ -438,13 +514,14 @@ fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
     let mut op = "load";
     if store { op = "store"; }
     if n.tag == "member" {
-        if !has(decls, t) || decls[t].tag != "struct" { return reject(f, n, "expected struct"); }
-        let fields = decls[t].kids[0].kids;
+        if !has(decls, head(t)) || decls[head(t)].tag != "struct" { return reject(f, n, "expected struct"); }
+        let record = decls[head(t)];
+        let fields = record.kids[0].kids;
         let mut i = 0;
         while i < len(fields) && fields[i].value != n.value { i = i + 1; }
         if i == len(fields) { return reject(f, n, "unknown field"); }
         field = text(i);
-        elem = fields[i].kids[0].value;
+        elem = subst(fields[i].kids[0].value, bindings_for(record, t));
         op = "getfield";
         if store { op = "setfield"; }
     } else {
