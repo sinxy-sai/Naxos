@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from . import ffi
-from .bytecode import Function, Program, HEAP_LIMIT, INPUT_LIMIT, MAX_DEPTH, RUNTIME_ERROR
+from .bytecode import Function, Program, RUNTIME_ERROR
+from .ssa import lifetimes
 
 
 def signed(n: int) -> int:
@@ -58,9 +59,18 @@ class Vector(list):
     capacity = 0
 
 
-def live_bytes(stack):
+def live_bytes(stack, cache=None):
     """Recompute the logical charge. Python owns the actual VM objects."""
-    pending = [value for frame in stack for value in frame.registers]
+    pending = []
+    for frame in stack:
+        pending.append(frame.environment)
+        if cache is None or frame.pc == 0:
+            pending.extend(frame.registers)
+            continue
+        if frame.fn.name not in cache:
+            cache[frame.fn.name] = lifetimes(frame.fn)[0]
+        live = cache[frame.fn.name][frame.pc-1]
+        pending.extend(frame.registers[r] for r in live)
     seen = set()
     total = 0
     while pending:
@@ -97,11 +107,12 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
             argv=(), externals=None, *, session=None) -> int:
     stack = [Frame.enter(program.functions["main"], [], None)]
     used = 0
+    cache = {} if session is None else None
     if session is not None:
         stack[0].pc = session.get("pc", 0)
         saved = session.get("registers", [])
         stack[0].registers[:len(saved)] = saved
-        used = live_bytes(stack)
+        used = live_bytes(stack, cache)
 
     def grow(obj, stride):
         n = len(obj)
@@ -111,10 +122,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
     def reserve(size: int):
         # Match the logical charge and collection point of the native heap.
         nonlocal used
-        if used + size + 8 > HEAP_LIMIT:
-            used = live_bytes(stack)
+        if used + size + 8 > program.limits.heap:
+            used = live_bytes(stack, cache)
         used += size + 8
-        if used > HEAP_LIMIT:
+        if used > program.limits.heap:
             raise Fault("heap limit exceeded")
 
     handlers = []
@@ -205,14 +216,14 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     tracing = a
                     continue
                 case "attempt":
-                    if len(stack) < MAX_DEPTH:
+                    if len(stack) < program.limits.depth:
                         handlers.append((len(stack), b))
                         child = Frame.enter(program.functions[a[0]], [], None)
                         child.environment = a
                         stack.append(child)
                     continue
                 case "call" | "invoke":
-                    if len(stack) >= MAX_DEPTH:
+                    if len(stack) >= program.limits.depth:
                         raise Fault("call depth limit exceeded")
                     values = [regs[i] for i in args]
                     if op == "invoke":
@@ -335,10 +346,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                 case "read_into":
                     try:
                         with open(bytes(a), "rb") as file:
-                            data = file.read(INPUT_LIMIT + 1)
+                            data = file.read(program.limits.input + 1)
                     except (ValueError, OSError):
                         continue
-                    if len(data) <= INPUT_LIMIT:
+                    if len(data) <= program.limits.input:
                         reserve(len(data))
                         b[0], b[1] = 0, HeapBytes(data)
                     continue
@@ -346,17 +357,17 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     try:
                         if op == "read_file":
                             with open(bytes(a), "rb") as file:
-                                result = file.read(INPUT_LIMIT + 1)
+                                result = file.read(program.limits.input + 1)
                         else:
-                            result = stdin.read(INPUT_LIMIT + 1)
+                            result = stdin.read(program.limits.input + 1)
                     except (OSError, ValueError) as exc:
                         raise Fault("input error" if op == "read" else "file read error") from exc
-                    if len(result) > INPUT_LIMIT:
+                    if len(result) > program.limits.input:
                         raise Fault("input limit exceeded")
                     reserve(len(result))
                     result = HeapBytes(result)
                 case "collect":
-                    used = live_bytes(stack)
+                    used = live_bytes(stack, cache)
                     continue
                 case "write" | "print":
                     try:
