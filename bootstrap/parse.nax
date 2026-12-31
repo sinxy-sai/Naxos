@@ -359,7 +359,10 @@ fn parse_function(p: Cursor, signature: bool) -> Node {
 }
 
 fn parse(s: str) -> Node {
-    let tokens = scan(s);
+    return parse_tokens(s, scan(s));
+}
+
+fn parse_tokens(s: str, tokens: vec[Tok]) -> Node {
     let root = node(token(0, "", ""), "program", "");
     if len(tokens) == 0 {
         root.tag = "error";
