@@ -175,7 +175,7 @@ def dispatch(args) -> int:
         print(f"{path}: OK")
         return 0
     if args.O:
-        program = optimizer.optimize(program)
+        program = optimizer.optimize(program, args.O)
     if args.command in ("run", "build") and program.externals and not args.lib:
         raise ValueError("extern functions require --lib PATH to a trusted shared library")
     if args.command == "run":
