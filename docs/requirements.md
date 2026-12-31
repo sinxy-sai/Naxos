@@ -177,3 +177,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 二进制流与文件系统。见语法手册与 tests/test_features.py。
 - 远程依赖与版本约束。见语法手册与 tests/test_features.py。
 - SSA 与数据流分析。见语法手册与 tests/test_features.py。
+- 三级优化。见语法手册与 tests/test_features.py。

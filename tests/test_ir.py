@@ -29,3 +29,27 @@ class IRTests(unittest.TestCase):
                 if dst:
                     self.assertNotIn(dst, names)
                     names.add(dst)
+
+    def test_optimizations(self):
+        from naxos import optimizer
+        from tests.test_bootstrap import run_vm
+        p = compile_source("""
+            fn twice(n:int)->int{return n*2;}
+            fn step(n:int,a:int,b:int)->int{
+                if n==0{return a;}
+                return step(n-1,b,a);
+            }
+            fn total(n:int)->int {
+                let mut x=0;
+                for i in 0..n { x+=twice(n); }
+                return x;
+            }
+            fn main(){print(step(10001,3,4));print(total(5));}
+        """)
+        out = optimizer.optimize(p, 3)
+        self.assertEqual(run_vm(out), (0,b"4\n50\n",b""))
+        self.assertFalse(any(i.op=="call" for name in ("step","total")
+                             for i in out.functions[name].code))
+        loop = out.functions["total"].code
+        header = next(i.data for i in loop if i.op=="jump")
+        self.assertLess(next(pc for pc,i in enumerate(loop) if i.op=="*"), header)
