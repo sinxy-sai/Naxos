@@ -1,6 +1,8 @@
 """Naxos register VM. Each call pushes a frame, never a Python stack frame."""
 
 from array import array
+from ctypes import c_float
+from .typesys import INTEGERS, REALS
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -128,6 +130,14 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
             match op:
                 case "const":
                     result = data
+                case "cast":
+                    target = frame.fn.types[inst.dst]
+                    if target in REALS:
+                        result = float(a)
+                    else:
+                        if isinstance(a, float) and not -(2**63) <= a < 2**63:
+                            raise Fault("integer conversion out of range")
+                        result = int(a)
                 case "copy":
                     result = a
                 case "neg":
@@ -341,6 +351,15 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     continue
                 case _:
                     raise AssertionError(op)
+            target = frame.fn.types[inst.dst]
+            if target in INTEGERS[1:]:
+                width = int(target[1:])
+                bias = 1 << (width-1) if target[0] == "i" else 0
+                result = ((result + bias) & ((1 << width) - 1)) - bias
+            elif target == "int" and op == "cast":
+                result = signed(result)
+            elif target == "f32":
+                result = c_float(result).value
             regs[inst.dst] = result
     except Fault as e:
         stderr.write((program.error(inst.token, str(e)) + "\n").encode())

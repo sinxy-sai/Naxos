@@ -6,6 +6,11 @@ from . import ast
 from .lexer import Diagnostic, Token
 
 
+INTEGERS = ("int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
+REALS = ("float", "f32", "f64")
+NUMBERS = INTEGERS + REALS
+
+
 def element(typ: str) -> str | None:
     if typ.startswith(("vec[", "map[")):
         return typ[4:-1]
@@ -89,7 +94,7 @@ class Types:
             return typ
         if name in ("vec", "map"):
             arity = 1
-        elif name in ("int", "bool", "str", "float", "[int]") or name in generics:
+        elif name in (*NUMBERS, "bool", "str", "[int]") or name in generics:
             arity = 0
         elif name in self.params:
             arity = len(self.params[name])
