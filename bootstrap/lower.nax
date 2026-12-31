@@ -6,7 +6,7 @@ struct Op { tok: Tok, code: str, dst: int, args: vec[int], data: str }
 struct Local { name: str, reg: int, writable: bool }
 struct Loop { start: int, exits: vec[Op] }
 struct Module {
-    files: map[str], active: map[bool], paths: map[str], decls: map[Node],
+    exports: map[map[str]], files: map[str], active: map[bool], paths: map[str], decls: map[Node],
     declarations: vec[Node], ids: map[int], queue: vec[Function], bad: bool
 }
 struct Function {
@@ -128,11 +128,93 @@ fn normalize_path(path: str) -> str {
     return out;
 }
 
-fn load_module(m: Module, path: str, entry: bool) {
+fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[Tok] {
+    let names = map[str]();
+    let aliases = map[map[str]]();
+    let out = vec[Tok]();
+    let prefix = "$m" + text(len(m.files)) + "$";
+    if isolated { m.exports[path] = map[str](); }
+    let mut depth = 0;
+    for i in 0..len(tokens) - 1 {
+        let t = tokens[i];
+        if t.kind == "{" { depth += 1; }
+        if t.kind == "}" { depth -= 1; }
+        if depth == 0 && isolated && tokens[i+1].kind == "name" &&
+           (t.kind == "fn" || t.kind == "struct" || t.kind == "enum" || t.kind == "trait") {
+            let name = tokens[i+1].raw;
+            if name != "main" {
+                names[name] = prefix + name;
+                if i > 0 && tokens[i-1].kind == "pub" { m.exports[path][name] = names[name]; }
+            }
+        }
+    }
+    let mut slash = len(path);
+    while slash > 0 && path[slash - 1] != 47 { slash -= 1; }
+    let mut i = 0;
+    while i < len(tokens) && !m.bad {
+        let t = tokens[i];
+        let where = node(t, "token", t.raw);
+        if t.kind == "import" && i+2 < len(tokens) && tokens[i+2].kind == "as" {
+            if i+4 >= len(tokens) || tokens[i+1].kind != "string" ||
+               tokens[i+3].kind != "name" || tokens[i+4].kind != ";" {
+                problem(m, path, where, "invalid namespace import");
+                return out;
+            }
+            let alias = tokens[i+3].raw;
+            let raw = tokens[i+1].raw;
+            let file = slice(raw, 1, len(raw)-1);
+            let other = normalize_path(slice(path, 0, slash) + file);
+            if has(aliases, alias) || starts(file, "/") || starts(file, "@") || len(file) < 5 ||
+               slice(file, len(file)-4, len(file)) != ".nax" {
+                problem(m, path, where, "invalid module alias or path");
+                return out;
+            }
+            if has(m.active, other) && m.active[other] {
+                problem(m, path, where, "cyclic import");
+                return out;
+            }
+            if !has(m.files, other) { load_module(m, other, false, true); }
+            if !has(m.exports, other) {
+                problem(m, path, where, "mixed flat and aliased imports");
+                return out;
+            }
+            aliases[alias] = m.exports[other];
+            i += 5;
+            continue;
+        }
+        if t.kind == "pub" {
+            let next = tokens[i+1].kind;
+            if !isolated || (next != "fn" && next != "struct" && next != "enum" && next != "trait") {
+                problem(m, path, where, "invalid visibility modifier");
+            }
+            i += 1;
+            continue;
+        }
+        if t.kind == "name" && i+3 < len(tokens) && tokens[i+1].kind == ":" &&
+           tokens[i+2].kind == ":" && tokens[i+3].kind == "name" {
+            let symbol = tokens[i+3].raw;
+            if !has(aliases, t.raw) || !has(aliases[t.raw], symbol) {
+                problem(m, path, where, "unknown or private symbol");
+                return out;
+            }
+            t.raw = aliases[t.raw][symbol];
+            i += 3;
+        } else if t.kind == "name" && has(names, t.raw) && (i == 0 || tokens[i-1].kind != ".") {
+            if tokens[i+1].kind != ":" || tokens[i+2].kind == ":" { t.raw = names[t.raw]; }
+        }
+        push(out, t);
+        i += 1;
+    }
+    return out;
+}
+
+fn load_module(m: Module, path: str, entry: bool, isolated: bool) {
     let s = read_file(path);
     m.files[path] = s;
     m.active[path] = true;
-    let root = parse(s);
+    let tokens = scoped_tokens(m, path, scan(s), isolated);
+    if m.bad { return; }
+    let root = parse_tokens(s, tokens);
     if root.tag == "error" { m.bad = true; return; }
     let mut slash = len(path);
     while slash > 0 && path[slash - 1] != 47 { slash = slash - 1; }
@@ -148,8 +230,10 @@ fn load_module(m: Module, path: str, entry: bool) {
                 problem(m, path, d, "expected relative .nax file");
             } else if has(m.active, other) && m.active[other] {
                 problem(m, path, d, "cyclic import");
+            } else if has(m.exports, other) {
+                problem(m, path, d, "mixed flat and aliased imports");
             } else if !has(m.files, other) {
-                load_module(m, other, false);
+                load_module(m, other, false, false);
             }
         } else if has(m.decls, name) || builtin(name) {
             problem(m, path, d, "duplicate definition " + name);
@@ -1021,10 +1105,10 @@ fn lower_function(f: Function) {
 }
 
 fn compile(path: str) -> Module {
-    let m = Module(map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
+    let m = Module(map[map[str]](), map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
     let core = parse("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}");
     for d in core.kids { m.decls[d.value] = d; }
-    load_module(m, normalize_path(path), true);
+    load_module(m, normalize_path(path), true, false);
     if !m.bad { validate_signatures(m); }
     if m.bad { return m; }
     if !has(m.ids, "main") {

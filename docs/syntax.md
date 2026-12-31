@@ -333,3 +333,7 @@ match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，
 ### 结构体方法与接口约束
 
 在 impl Item 内声明 fn size(self:Item) -> int { ... }，调用 item.size()。trait Sized { fn size(self:Self) -> int; } 声明接口。fn count<T:Sized>(x:T) -> int { return x.size(); } 在实例化时按方法签名检查接口并静态分派。当前 impl 用于非泛型结构体。
+
+### 模块别名与可见性
+
+使用 import "lib.nax" as lib; 后可调用 lib::run()。此模式下文件内的函数、结构体、枚举和接口默认私有，公开声明加 pub。别名导入写在引用之前。旧式导入保留扁平名称空间，同一文件不能混用两种方式。

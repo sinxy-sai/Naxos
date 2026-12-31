@@ -152,3 +152,15 @@ class FeatureTests(unittest.TestCase):
         """, b"5\n")
         self.reject("trait A { fn test(self:Self); } fn run<T:A>(x:T){} fn main(){ run(1); }",
                     "struct S {} impl S { fn bad(n:int){} } fn main(){}")
+
+    def test_namespace(self):
+        for name, n in [("left", 40), ("right", 2)]:
+            (self.folder / (name+".nax")).write_text(
+                "fn hidden()->int{return "+str(n)+";} pub fn get()->int{return hidden();}")
+        imports = 'import "left.nax" as a; import "right.nax" as b; '
+        self.compare(imports + "fn main(){ print(a::get()+b::get()); }", b"42\n")
+        self.src.write_text(imports + "fn main(){ print(a::hidden()); }")
+        self.assertIn(b"private", invoke("check", self.src)[2])
+        result = subprocess.run([self.seed, "check", self.src], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"private", result.stdout)
