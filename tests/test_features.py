@@ -285,3 +285,15 @@ class FeatureTests(unittest.TestCase):
         """, b"true\n")
         self.reject("fn bad<T>(x:T)->int { return missing; } fn main(){}",
                     "fn f<T>(x:T){ if true {let y=x;} print(y); } fn main(){}")
+
+    def test_constants(self):
+        self.compare("""
+            type Count = int;
+            const BASE = 6;
+            const N:Count = BASE * (4+3);
+            const OK = true;
+            fn size()->Count{return N;}
+            fn main(){ if OK {print(size());} print(N>=42); }
+        """, b"42\ntrue\n")
+        self.reject("const X=3/0; fn main(){}", "const Y=read(); fn main(){}",
+                    "const X:bool=3; fn main(){}")

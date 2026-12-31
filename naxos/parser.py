@@ -17,6 +17,8 @@ class Parser:
     def __init__(self, source: str, path: str = ""):
         self.tokens = lex(source, path)
         self.pos = 0
+        self.constants = {}
+        self.aliases = {}
 
     @property
     def token(self) -> Token:
@@ -49,7 +51,23 @@ class Parser:
         items = []
         while self.token.kind != "eof":
             try:
-                if self.token.kind in ("trait", "impl"):
+                if self.token.kind in ("type", "const"):
+                    kind = self.take().kind
+                    name = self.expect("name")
+                    if name.text in self.constants or name.text in self.aliases:
+                        raise Diagnostic(name, "duplicate compile-time definition")
+                    annotation = self.value_type() if kind == "const" and self.accept(":") else None
+                    self.expect("=")
+                    if kind == "type":
+                        self.aliases[name.text] = self.value_type()
+                    else:
+                        value = self.constant(self.expression())
+                        typ = {int: "int", bool: "bool", float: "float", bytes: "str"}[type(value)]
+                        if annotation and typ != annotation:
+                            raise Diagnostic(name, "wrong constant type")
+                        self.constants[name.text] = value
+                    self.expect(";")
+                elif self.token.kind in ("trait", "impl"):
                     kind = self.take().kind
                     owner = self.expect("name")
                     self.expect("{")
@@ -105,6 +123,28 @@ class Parser:
                 while self.token.kind not in ("fn", "extern", "import", "struct", "enum", "impl", "trait", "eof"):
                     self.take()
         return items
+
+    def constant(self, expr):
+        from .vm import signed
+        if isinstance(expr, ast.Literal):
+            if type(expr.value) is int and expr.value >= 2**63:
+                raise Diagnostic(expr.token, "integer literal out of range")
+            return expr.value
+        if isinstance(expr, ast.Unary) and expr.token.kind == "-":
+            a = self.constant(expr.operand)
+            if type(a) is int:
+                return signed(-a)
+        if isinstance(expr, ast.Binary):
+            a, b = self.constant(expr.left), self.constant(expr.right)
+            op = expr.token.kind
+            if type(a) is type(b) is int and op in ("+", "-", "*", "/", "%"):
+                if op in ("/", "%"):
+                    if not b:
+                        raise Diagnostic(expr.token, "constant division by zero")
+                    q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
+                    return signed(q if op == "/" else a - q*b)
+                return signed({"+": a+b, "-": a-b, "*": a*b}[op])
+        raise Diagnostic(expr.token, "expected a constant expression")
 
     def function(self, signature=False) -> ast.Function:
         external = self.accept("extern")
@@ -169,7 +209,7 @@ class Parser:
             return "fn[" + ",".join([result, *params]) + "]"
         if self.token.kind in ("int", "bool", "str", "float", "name"):
             name = self.take().text
-            return self.application(name) if self.token.kind == "<" else name
+            return self.application(name) if self.token.kind == "<" else self.aliases.get(name, name)
         if self.token.kind in ("vec", "map"):
             kind = self.take().kind
             self.expect("[")
@@ -276,7 +316,9 @@ class Parser:
             if self.accept(":"):
                 self.expect(":")
                 token = replace(token, text=self.application(token.text))
-            if self.accept("("):
+            if token.text in self.constants:
+                expr = ast.Literal(token, self.constants[token.text])
+            elif self.accept("("):
                 args = []
                 if self.token.kind != ")":
                     while True:
