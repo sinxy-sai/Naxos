@@ -118,11 +118,13 @@ class Function(Node):
 @dataclass
 class Record(Node):
     fields: list[tuple[Token, str]]
+    generics: tuple[Token, ...] = ()
 
 
 @dataclass
 class Enum(Node):
     variants: list[Token]
+    generics: tuple[Token, ...] = ()
 
 
 @dataclass

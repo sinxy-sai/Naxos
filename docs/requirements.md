@@ -144,3 +144,7 @@ python -m naxos run bootstrap/parser.nax < examples/types.nax
 ## 开发版自举验收
 
 R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.py` 对照已有 VM 的输出和退出码，覆盖跨文件调用、循环导入与非法程序。Linux x86-64 上提供 Clang 时还会执行 `bootstrap/verify.sh`。本地验证使用 Python 3.12、llvmlite 0.47、Zig 0.14.1 内置 Clang 和 GCC 14。第一代之后的编译不调用 Python，第二代与第三代生成的 LLVM IR 逐字节相同。自举路径仍不包含包清单和 Python 驱动的全部工具选项。
+
+## 开发版扩展验收
+
+- 泛型结构体与枚举。两套前端检查类型实参、嵌套推断与字段替换，见 tests/test_features.py。

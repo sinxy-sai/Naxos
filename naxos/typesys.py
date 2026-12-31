@@ -12,14 +12,42 @@ def element(typ: str) -> str | None:
     return None
 
 
+def parts(typ: str) -> tuple[str, list[str]]:
+    """Split only outer arguments, keeping nested nominal and container types intact."""
+    pos = typ.find("[")
+    if pos <= 0:
+        return typ, []
+    args = []
+    start, depth = pos + 1, 0
+    for i in range(start, len(typ) - 1):
+        if typ[i] == "," and not depth:
+            args.append(typ[start:i])
+            start = i + 1
+        depth += (typ[i] == "[") - (typ[i] == "]")
+    return typ[:pos], [*args, typ[start:-1]]
+
+
 def substitute(typ: str, bindings: dict[str, str]) -> str:
-    if inner := element(typ):
-        return typ[:4] + substitute(inner, bindings) + "]"
-    return bindings.get(typ, typ)
+    name, args = parts(typ)
+    if not args:
+        return bindings.get(name, name)
+    return name + "[" + ",".join(substitute(a, bindings) for a in args) + "]"
+
+
+def infer(pattern, actual, names, bindings):
+    if pattern in names:
+        bindings.setdefault(pattern, actual)
+        return
+    name, args = parts(pattern)
+    other, values = parts(actual)
+    if name == other:
+        for p, a in zip(args, values):
+            infer(p, a, names, bindings)
 
 
 class Types:
     def __init__(self):
+        self.params = {}
         self.records: dict[str, list[tuple[Token, str]]] = {}
         self.enums: dict[str, list[str]] = {}
         self.functions: dict[str, ast.Function] = {}
@@ -29,6 +57,10 @@ class Types:
         name = item.token.text
         if name in self.records or name in self.enums:
             raise Diagnostic(item.token, f"type '{name}' already defined")
+        params = [p.text for p in item.generics]
+        if len(set(params)) != len(params) or name in params:
+            raise Diagnostic(item.token, "invalid generic parameters")
+        self.params[name] = params
         members = item.variants if isinstance(item, ast.Enum) else [t for t, _ in item.fields]
         names = []
         for token in members:
@@ -41,13 +73,39 @@ class Types:
             self.records[name] = item.fields
 
     def validate(self, t: Token, typ: str, generics=()) -> str:
-        base = typ
-        while inner := element(base):
-            base = inner
-        if (base not in ("int", "bool", "str", "float", "[int]") and base not in generics
-                and base not in self.records and base not in self.enums):
-            raise Diagnostic(t, f"expected a type, found '{base}'")
+        name, args = parts(typ)
+        if name in ("vec", "map"):
+            arity = 1
+        elif name in ("int", "bool", "str", "float", "[int]") or name in generics:
+            arity = 0
+        elif name in self.params:
+            arity = len(self.params[name])
+        else:
+            raise Diagnostic(t, f"expected a type, found '{name}'")
+        if len(args) != arity:
+            raise Diagnostic(t, f"'{name}' expects {arity} type arguments")
+        for a in args:
+            self.validate(t, a, generics)
+        if name in self.enums and not generics:
+            self.enums[typ] = self.enums[name]
         return typ
+
+    def fields(self, typ):
+        name, args = parts(typ)
+        bindings = dict(zip(self.params.get(name, []), args))
+        return [(t, substitute(field, bindings)) for t, field in self.records.get(name, [])]
+
+    def construct(self, t, typ, args):
+        name, explicit = parts(typ)
+        params = self.params[name]
+        if params and not explicit:
+            bindings = {}
+            for (_, field), actual in zip(self.records[name], args):
+                infer(field, actual, params, bindings)
+            if len(bindings) != len(params):
+                raise Diagnostic(t, "cannot infer record type arguments")
+            typ = name + "[" + ",".join(bindings[p] for p in params) + "]"
+        return self.validate(t, typ)
 
     def declare(self, fn: ast.Function):
         name = fn.token.text
@@ -75,13 +133,8 @@ class Types:
     def specialize(self, t: Token, fn: ast.Function, args: list[str]) -> tuple[str, ast.Function]:
         names = [token.text for token in fn.generics]
         bindings = {}
-        # Peel matching container layers. Repeated uses are checked against
-        # the concrete signature by the same argument checks as normal calls.
         for (_, pattern), actual in zip(fn.params, args):
-            while element(pattern) and pattern[:4] == actual[:4]:
-                pattern, actual = element(pattern), element(actual)
-            if pattern in names:
-                bindings.setdefault(pattern, actual)
+            infer(pattern, actual, names, bindings)
         for name in names:
             if name not in bindings:
                 raise Diagnostic(t, f"cannot infer '{name}'")
@@ -91,6 +144,8 @@ class Types:
         if key not in self.functions:
             params = [(token, substitute(typ, bindings)) for token, typ in fn.params]
             instance = replace(fn, params=params, result=substitute(fn.result, bindings))
+            if instance.result != "void":
+                self.validate(t, instance.result)
             self.functions[key] = instance
             self.pending.append((key, instance, bindings))
         return key, self.functions[key]
