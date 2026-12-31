@@ -1,6 +1,8 @@
 """Small Language Server Protocol server over standard input and output."""
 
 import json
+import re
+from .inspection import bindings
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -92,6 +94,7 @@ class Server:
         if method == "initialize":
             return {"capabilities": {
                 "textDocumentSync": 1, "documentSymbolProvider": True,
+                "referencesProvider": True, "renameProvider": True,
                 "definitionProvider": True, "hoverProvider": True,
                 "completionProvider": {}, "documentFormattingProvider": True,
             }}
@@ -121,6 +124,31 @@ class Server:
             area = {"start": {"line": 0, "character": 0},
                     "end": {"line": len(lines)-1, "character": units(lines[-1])}}
             return [{"range": area, "newText": format_source(source)}]
+        if method in ("textDocument/references", "textDocument/rename", "textDocument/definition"):
+            pos = params["position"]
+            name = token_at(source, pos)
+            for decl, uses in bindings(source, document_path(uri))[0].items():
+                if decl.text != name:
+                    continue
+                areas = [span(source,t) for t in [decl,*uses]]
+                if not any(a["start"]["line"] == pos["line"] and
+                           a["start"]["character"] <= pos["character"] < a["end"]["character"]
+                           for a in areas):
+                    continue
+                if method.endswith("definition"):
+                    return {"uri":uri, "range":areas[0]}
+                if method.endswith("references"):
+                    if not params.get("context",{}).get("includeDeclaration",False):
+                        areas = areas[1:]
+                    return [{"uri":uri,"range":a} for a in areas]
+                new = params["newName"]
+                if (not re.fullmatch(r"[A-Za-z_]\w*", new, re.ASCII) or new in KEYWORDS
+                        or new in BUILTINS or any(t.text == new for t in lex(source))):
+                    raise ValueError("invalid or occupied name")
+                edits = [{"range":a,"newText":new} for a in areas]
+                return {"changes":{uri:edits}}
+            if not method.endswith("definition"):
+                return None
         if method in ("textDocument/hover", "textDocument/definition"):
             info = symbols.get(token_at(source, params["position"]))
             if info:

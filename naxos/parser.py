@@ -347,7 +347,8 @@ class Parser:
             name, end, raw = suffix.partition("}")
             if not end or not name.isascii() or not name.isidentifier():
                 raise Diagnostic(token, "expected an interpolation name")
-            value = ast.Name(replace(token, kind="name", text=name))
+            col = token.column + len(token.text) - len(suffix) - 1
+            value = ast.Name(replace(token, kind="name", text=name, column=col))
             text = ast.Call(replace(token, kind="name", text="stringify"), [value])
             literal = ast.Literal(token, string_value(replace(token, text='"'+before+'"')))
             expr = ast.Binary(op, ast.Binary(op, expr, literal), text)
