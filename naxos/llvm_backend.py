@@ -25,7 +25,9 @@ WINDOWS = os.name == "nt"
 
 
 class Module:
-    def __init__(self, program: Program, triple: str, layout: str, debug=False):
+    def __init__(self, program: Program, triple: str, layout: str, debug=False, unit=None):
+        self.whole = unit is None
+        self.entry_unit = self.whole or unit == program.path
         self.program = program
         self.ir = ir.Module(name="Naxos")
         self.ir.triple = triple
@@ -41,8 +43,10 @@ class Module:
             self.ir.add_named_metadata("llvm.dbg.cu", self.unit)
         self.strings = {}
         self.failed = ir.GlobalVariable(self.ir, I1, "failed")
-        self.failed.linkage = "internal"
-        self.failed.initializer = I1(0)
+        if self.whole:
+            self.failed.linkage = "internal"
+        if self.entry_unit:
+            self.failed.initializer = I1(0)
         self.declare("nx_alloc", PTR, I64, I64, I1)
         self.declare("nx_enter", VOID, PTR, I64)
         self.declare("nx_leave", VOID)
@@ -66,9 +70,12 @@ class Module:
         self.argc = ir.GlobalVariable(self.ir, I64, "nx_argc")
         self.argv = ir.GlobalVariable(self.ir, PTR.as_pointer(), "nx_argv")
         for var in (self.argc, self.argv):
-            var.linkage = "internal"
-            var.initializer = ir.Constant(var.value_type, None)
-        self.io_adapters()
+            if self.whole:
+                var.linkage = "internal"
+            if self.entry_unit:
+                var.initializer = ir.Constant(var.value_type, None)
+        if self.entry_unit:
+            self.io_adapters()
 
         for name, (params, result) in program.externals.items():
             args = []
@@ -83,11 +90,14 @@ class Module:
             params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
             # Hidden arguments carry active call depth and the closure environment.
             func = self.declare("nax." + fn.name, self.type_of(fn.result), I32, PTR, *params)
-            func.linkage = "internal"
+            if self.whole:
+                func.linkage = "internal"
             self.functions[fn.name] = func
         for fn in program.functions.values():
-            FunctionEmitter(self, fn).emit()
-        self.entry()
+            if self.whole or fn.token.path == unit:
+                FunctionEmitter(self, fn).emit()
+        if self.entry_unit:
+            self.entry()
 
     def type_of(self, typ):
         return I64 if typ in self.program.enums else TYPES.get(typ, PTR)
@@ -144,12 +154,15 @@ class Module:
 
     def linked(self):
         module = llvm.parse_assembly(str(self.ir))
+        if not self.entry_unit:
+            module.verify()
+            return module
         runtime = llvm.parse_assembly(files("naxos").joinpath("runtime.ll").read_text(encoding="utf-8"))
         runtime.triple = self.ir.triple
         runtime.data_layout = self.ir.data_layout
         module.link_in(runtime)
         for fn in module.functions:
-            if fn.name.startswith("nx_") and not fn.is_declaration:
+            if self.whole and fn.name.startswith("nx_") and not fn.is_declaration:
                 fn.linkage = "internal"
         module.verify()
         return module

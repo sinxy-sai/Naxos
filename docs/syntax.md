@@ -252,7 +252,7 @@ python -m naxos pkg list
 
 ### 诊断和构建
 
-`check` 遇到语法错误从下一个顶层声明恢复，每个函数可报告一个语义错误。词法错误会停止解析当前文件。`emit -g` 提供带源码位置的字节码清单或 LLVM 行表，`build -g` 将行表编入程序。可用 `build --incremental` 在输出旁生成 `.nax-build` 指纹。源码、导入图、编译器、选项和产物一致时跳过 LLVM 与链接。它仍会做前端检查，发生变化时整程序重建。更新系统链接器或库后请省略该选项重建。
+`check` 遇到语法错误从下一个顶层声明恢复，每个函数可报告一个语义错误。词法错误会停止解析当前文件。`emit -g` 提供带源码位置的字节码清单或 LLVM 行表，`build -g` 将行表编入程序。可用 `build --incremental` 在输出旁生成 `.nax-build` 指纹。源码、导入图、编译器、选项和产物一致时跳过 LLVM 与链接。它仍会做全项目前端检查，发生变化时按源文件缓存目标代码并重新链接。更新系统链接器或库后请省略该选项重建。
 
 ## 11. 开发版类型扩展
 
@@ -345,3 +345,7 @@ remove(m,key) 返回是否删除。for key in m 按插入顺序遍历，进入�
 ### 基础标准库与测试框架
 
 导入格式为 import "std/string.nax" as s;。string 提供 trim、split、join、replace、chars，math 提供 min、max、clamp、sqrt、power，convert 提供 parse_int，collections 提供 sort、keys、transform，fs 提供 read_text、write_text 和 append_text，test 提供 equal。naxos test [文件或目录] [--mode vm|jit|aot] 递归查找 *_test.nax。每个无参数且返回 bool 的 test_ 函数独立运行，测试文件不写 main。失败或没有测试时返回非零。自举工具从仓库根目录运行。
+
+### 字节码优化与模块级增量构建
+
+-O1 及以上在字节码阶段折叠整数与布尔常量、简化分支并移除不可达指令，-O0 保留原始清单。build --incremental 将目标文件与校验信息保存在产物旁的 .nax-objects 目录中。缓存键覆盖模块的类型化指令、调用签名、工具链与选项，命中时打印 reuse。仅使用可信的本地构建目录。外部库仍禁用缓存。

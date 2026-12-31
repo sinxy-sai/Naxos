@@ -23,7 +23,7 @@ def linker() -> str:
 
 
 class NativeCode:
-    def __init__(self, program: Program, opt: int = 2, debug=False):
+    def __init__(self, program: Program, opt: int = 2, debug=False, unit=None):
         if ctypes.sizeof(ctypes.c_void_p) != 8:
             raise RuntimeError("the native runtime requires a 64-bit host")
         llvm.initialize_native_target()
@@ -31,7 +31,7 @@ class NativeCode:
         triple = llvm.get_process_triple()
         target = llvm.Target.from_triple(triple)
         self.machine = target.create_target_machine(opt=opt, reloc="pic", codemodel="small")
-        self.module = Module(program, triple, str(self.machine.target_data), debug).linked()
+        self.module = Module(program, triple, str(self.machine.target_data), debug, unit).linked()
         with (
             llvm.create_pipeline_tuning_options(speed_level=opt) as tuning,
             llvm.create_pass_builder(self.machine, tuning) as builder,
@@ -85,18 +85,23 @@ class NativeCode:
         raise ValueError(kind)
 
     def build(self, output: Path, lib: Path | None = None):
-        driver = linker()
-        output = output.absolute()
-        output.parent.mkdir(parents=True, exist_ok=True)
-        # Link to a sibling temporary file. Leave the previous build intact
-        # if the linker fails, and never use the source as an intermediate.
-        with TemporaryDirectory(dir=output.parent) as folder:
-            obj = Path(folder) / "naxos.o"
-            exe = Path(folder) / ("program.exe" if WINDOWS else "program")
-            obj.write_bytes(self.emit("obj"))
-            libraries = [str(lib.resolve(strict=True))] if lib else []
-            result = subprocess.run([driver, str(obj), *libraries, "-o", str(exe)], capture_output=True)
-            if result.returncode:
-                message = result.stderr.decode(errors="replace").strip()
-                raise RuntimeError(f"link failed with {driver}\n{message}")
-            exe.replace(output)
+        link_objects(output, [self.emit("obj")], lib)
+
+
+def link_objects(output, objects, lib=None):
+    driver = linker()
+    output = output.absolute()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as folder:
+        paths = []
+        for i, data in enumerate(objects):
+            obj = Path(folder) / f"unit{i}.o"
+            obj.write_bytes(data)
+            paths.append(str(obj))
+        exe = Path(folder) / ("program.exe" if WINDOWS else "program")
+        libraries = [str(lib.resolve(strict=True))] if lib else []
+        result = subprocess.run([driver, *paths, *libraries, "-o", str(exe)], capture_output=True)
+        if result.returncode:
+            message = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"link failed with {driver}\n{message}")
+        exe.replace(output)
