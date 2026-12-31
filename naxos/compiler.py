@@ -92,6 +92,12 @@ def compile_project(project: Project) -> Program:
             types.declare(fn)
         except Diagnostic as exc:
             project.report(exc)
+    for fn in project.functions:
+        if fn.generics:
+            try:
+                check_template(fn, types)
+            except Diagnostic as exc:
+                project.report(exc)
     main = types.functions.get("main")
     if not main:
         if not project.errors:
@@ -108,6 +114,40 @@ def compile_project(project: Project) -> Program:
     externals = {name: ([typ for _, typ in fn.params], fn.result)
                  for name, fn in types.functions.items() if fn.external}
     return Program(project.path, functions, {k for k in types.enums if not types.boxed(k)}, externals)
+
+
+def check_template(fn, types):
+    """Resolve names before specialization, leaving type-dependent calls open."""
+    globals_ = set(BUILTINS) | types.functions.keys() | types.params.keys()
+
+    def check(node, scope):
+        if isinstance(node, list):
+            local = scope.copy()
+            for item in node:
+                check(item, local)
+                if isinstance(item, ast.Let):
+                    local.add(item.token.text)
+            return
+        if isinstance(node, ast.For):
+            check(node.source, scope)
+            check(node.stop, scope)
+            check(node.body, scope | {node.name.text})
+            return
+        if isinstance(node, ast.Arm):
+            check(node.body, scope | {t.text for t in node.names})
+            return
+        if isinstance(node, ast.Lambda):
+            check(node.body, scope | {t.text for t, _ in node.params})
+            return
+        if isinstance(node, ast.Name) or (isinstance(node, ast.Call) and not node.receiver and not node.element):
+            name = parts(node.token.text)[0]
+            if name not in scope and name not in globals_:
+                raise Diagnostic(node.token, f"unknown name '{name}' in generic function")
+        if isinstance(node, ast.Node):
+            for field in fields(node):
+                check(getattr(node, field.name), scope)
+
+    check(fn.body, {p.text for p, _ in fn.params})
 
 
 class Lowerer:

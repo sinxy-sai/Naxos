@@ -160,3 +160,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 字节码优化与模块级增量构建。见语法手册与 tests/test_features.py。
 - 自举前端接入完整工具链。见语法手册与 tests/test_features.py。
 - 格式化、交互会话与语言服务器。见语法手册与 tests/test_tools.py。
+- 泛型分隔符与声明检查。见语法手册与 tests/test_features.py。

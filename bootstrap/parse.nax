@@ -38,6 +38,10 @@ fn accept(p: Cursor, kind: str) -> bool {
 
 fn need(p: Cursor, kind: str) -> Tok {
     let t = peek(p);
+    if kind == ">" && t.kind == ">=" {
+        p.tokens[p.pos] = Tok(t.start+1, "=", "=", t.line, t.column+1);
+        return Tok(t.start, ">", ">", t.line, t.column);
+    }
     if !accept(p, kind) {
         let mut want = "'" + kind + "'";
         if kind == "name" { want = "an identifier"; }

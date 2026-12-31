@@ -308,6 +308,30 @@ fn check_external(m: Module, path: str, d: Node) {
     }
 }
 
+// Walk generic bodies even when no concrete call has requested code.
+fn check_template(m: Module, path: str, n: Node, locals: vec[str]) {
+    let base = len(locals);
+    if n.tag == "name" || n.tag == "call" {
+        let name = head(n.value);
+        if !has(m.decls, name) && !builtin(name) {
+            let mut found = false;
+            for local in locals { if local == name { found = true; } }
+            if !found { problem(m, path, n, "unknown name " + name); }
+        }
+    }
+    for item in n.kids {
+        if n.tag == "for" && item.tag == "block" { push(locals, n.value); }
+        if n.tag == "lambda" && item.tag == "params" {
+            for param in item.kids { push(locals, param.value); }
+        }
+        check_template(m, path, item, locals);
+        if item.tag == "let" || item.tag == "mut" || item.tag == "binding" {
+            push(locals, item.value);
+        }
+    }
+    while len(locals) > base { pop(locals); }
+}
+
 fn validate_signatures(m: Module) {
     let mut i = 0;
     while i < len(m.declarations) && !m.bad {
@@ -374,6 +398,11 @@ fn validate_signatures(m: Module) {
                 problem(m, path, d, "unknown return type");
             }
             fields = d.kids[1].kids;
+            if len(names) > 0 {
+                let scope = vec[str]();
+                for param in fields { push(scope, param.value); }
+                check_template(m, path, d.kids[3], scope);
+            }
         }
         let mut j = 0;
         while j < len(fields) {
