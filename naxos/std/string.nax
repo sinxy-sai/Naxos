@@ -49,3 +49,30 @@ pub fn chars(s:str) -> vec[str] {
     }
     return out;
 }
+
+pub fn starts_with(s:str, prefix:str) -> bool {
+    return len(s) >= len(prefix) && s[0..len(prefix)] == prefix;
+}
+
+pub fn ends_with(s:str, suffix:str) -> bool {
+    return len(s) >= len(suffix) && s[len(s)-len(suffix)..len(s)] == suffix;
+}
+
+pub fn find(s:str, pattern:str) -> Option<int> {
+    for i in 0..len(s)-len(pattern)+1 {
+        if s[i..i+len(pattern)] == pattern { return Option::<int>.Some(i); }
+    }
+    return Option::<int>.None;
+}
+
+fn ascii_case(s:str, lo:int, delta:int) -> str {
+    let mut result = "";
+    for x in s {
+        if x >= lo && x < lo+26 { result += byte_str(x+delta); }
+        else { result += byte_str(x); }
+    }
+    return result;
+}
+
+pub fn ascii_upper(s:str) -> str { return ascii_case(s,97,-32); }
+pub fn ascii_lower(s:str) -> str { return ascii_case(s,65,32); }

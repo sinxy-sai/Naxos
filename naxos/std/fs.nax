@@ -1,3 +1,27 @@
 pub fn read_text(path:str) -> Result<str,str> { return try_read_file(path); }
 pub fn write_text(path:str, contents:str) { write_file(path, contents); }
 pub fn append_text(path:str, contents:str) { append_file(path, contents); }
+
+pub fn try_write(path:str, s:str) -> Result<bool,str> {
+    return attempt(fn()->bool { write_file(path,s); return true; });
+}
+
+pub fn try_append(path:str, s:str) -> Result<bool,str> {
+    return attempt(fn()->bool { append_file(path,s); return true; });
+}
+
+pub fn lines(path:str) -> Result<vec[str],str> {
+    let s = read_text(path)?;
+    let out = vec[str]();
+    let mut start = 0;
+    for i,c in s {
+        if c == 10 {
+            let mut end = i;
+            if end > start && s[end-1] == 13 { end -= 1; }
+            push(out,s[start..end]);
+            start = i+1;
+        }
+    }
+    if start < len(s) { push(out,s[start..len(s)]); }
+    return Result::<vec[str],str>.Ok(out);
+}

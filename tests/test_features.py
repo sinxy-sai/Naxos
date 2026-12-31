@@ -442,3 +442,23 @@ class FeatureTests(unittest.TestCase):
             code, out, err = invoke("run", self.src, "--mode", mode)
             self.assertEqual(code, 70)
             self.assertIn(b"  at " + str(self.src).encode() + b":2:", err)
+
+    def test_std_expanded(self):
+        self.compare("""
+            import "std/math.nax" as m;
+            import "std/string.nax" as s;
+            import "std/convert.nax" as c;
+            import "std/collections.nax" as a;
+            import "std/test.nax" as t;
+            import "std/fs.nax" as fs;
+            fn main(){
+                print(m::gcd(42,-18));
+                print(m::floor(-1.2));
+                print(s::ascii_upper("a中b"));
+                match c::format_int(-255,16) { Some(x)=>{print(x);} _=>{} }
+                let xs = a::filter([1,2,3],fn(x:int)->bool{return x>1;});
+                print(a::fold(xs,0,fn(x:int,y:int)->int{return x+y;}));
+                print(t::raises(fn()->int{return 1/0;},"division by zero"));
+                match fs::try_write("","abc") { Err(e)=>{print(e);} _=>{} }
+            }
+        """, "6\n-2\nA中B\n-ff\n5\ntrue\nfile write error\n".encode())

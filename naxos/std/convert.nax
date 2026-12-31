@@ -18,3 +18,25 @@ pub fn parse_int(s:str) -> Option<int> {
     if negative { return Option::<int>.Some(n); }
     return Option::<int>.Some(-n);
 }
+
+pub fn parse_bool(s:str) -> Option<bool> {
+    if s == "true" { return Option::<bool>.Some(true); }
+    if s == "false" { return Option::<bool>.Some(false); }
+    return Option::<bool>.None;
+}
+
+pub fn format_int(n:int, base:int) -> Option<str> {
+    if base < 2 || base > 36 { return Option::<str>.None; }
+    let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut x = n;
+    if x > 0 { x = -x; }
+    let mut digits = "";
+    while true {
+        let i = -(x % base);
+        digits = alphabet[i..i+1] + digits;
+        x /= base;
+        if x == 0 { break; }
+    }
+    if n < 0 { digits = "-" + digits; }
+    return Option::<str>.Some(digits);
+}

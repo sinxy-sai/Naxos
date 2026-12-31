@@ -6,3 +6,14 @@ pub fn equal<T>(actual:T, expected:T) -> bool {
     print(actual);
     return false;
 }
+
+pub fn near(x:float, y:float, tolerance:float) -> bool {
+    return x-y <= tolerance && y-x <= tolerance;
+}
+
+pub fn raises<T>(action:fn()->T, expected:str) -> bool {
+    match attempt(action) {
+        Err(e) => { return equal(e,expected); }
+        Ok(_) => { return false; }
+    }
+}

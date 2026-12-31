@@ -26,3 +26,34 @@ pub fn sqrt(x:float) -> Option<float> {
     }
     return Option::<float>.Some(estimate);
 }
+
+pub fn gcd(a:int, b:int) -> int {
+    let mut x = a;
+    let mut y = b;
+    while y != 0 {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    if x < 0 { return -x; }
+    return x;
+}
+
+pub fn floor(x:float) -> int {
+    let n = to_int(x);
+    if to_float(n) > x { return n-1; }
+    return n;
+}
+
+pub fn ceil(x:float) -> int {
+    let n = to_int(x);
+    if to_float(n) < x { return n+1; }
+    return n;
+}
+
+pub fn mean(values:vec[float]) -> Option<float> {
+    if len(values) == 0 { return Option::<float>.None; }
+    let mut sum = 0.0;
+    for x in values { sum += x; }
+    return Option::<float>.Some(sum/to_float(len(values)));
+}

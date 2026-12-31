@@ -108,3 +108,24 @@ impl<T> Queue<T> {
         return Option::<T>.Some(pop(self.outgoing));
     }
 }
+
+pub fn filter<T>(items:vec[T], keep:fn(T)->bool) -> vec[T] {
+    let out = vec[T]();
+    for x in items { if keep(x) { push(out,x); } }
+    return out;
+}
+
+pub fn fold<T,U>(items:vec[T], start:U, step:fn(U,T)->U) -> U {
+    let mut acc = start;
+    for x in items { acc = step(acc,x); }
+    return acc;
+}
+
+pub fn reverse<T>(items:vec[T]) {
+    for i in 0..len(items)/2 {
+        let j = len(items)-1-i;
+        let x = items[i];
+        items[i] = items[j];
+        items[j] = x;
+    }
+}
