@@ -47,7 +47,7 @@ def build(program, output, opt, debug):
         units.setdefault(fn.token.path, []).append(fn)
     objects = []
     for path, functions in units.items():
-        callees = {i.data for fn in functions for i in fn.code if i.op in ("call", "address")}
+        callees = {i.data for fn in functions for i in fn.code if i.op in ("call", "address", "fork_join")}
         imports = []
         for name in sorted(callees):
             fn = program.functions[name]

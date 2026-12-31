@@ -477,3 +477,20 @@ class FeatureTests(unittest.TestCase):
                 }
             }
         """, '{"key":[true,null,-1.0e2,"😀"]}\n00000'.encode())
+
+    def test_workers(self):
+        self.compare("""
+            fn sum(n:int)->int{
+                let mut total=0;
+                for i in 0..n { total+=i; }
+                return total;
+            }
+            fn main(){
+                let (a,b)=fork_join(sum,1000,2000);
+                collect();
+                print(a);
+                print(b);
+            }
+        """, b"499500\n1999000\n")
+        self.reject("fn f(n:int)->int{print(n);return n;} fn main(){fork_join(f,1,2);}",
+                    "fn f(n:int)->int{return 1/n;} fn main(){fork_join(f,1,2);}")

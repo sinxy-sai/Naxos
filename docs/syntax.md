@@ -470,3 +470,7 @@ editors/vscode 是本地 VS Code 扩展，提供高亮、语言服务器和调�
 ### TCP 网络库
 
 std/net.nax 使用可选 host 库，提供 TCP 客户端、仅绑定本机回环地址的监听器、端口查询、收发超时与定长读取。端口 0 申请空闲端口。receive 返回 Some(空串) 表示连接关闭，错误返回 None。单次读取上限 65536 字节，使用后显式 close。连接和 accept 为阻塞调用，不提供 TLS。
+
+### 多线程分叉和汇合
+
+fork_join(worker, a, b) 在工作线程和调用线程分别执行 worker(a) 和 worker(b)，完成后按输入顺序返回二元组。worker 必须是独立的 fn(int)->int 叶函数，仅使用整数和布尔值、无陷阱运算与控制流，不能捕获环境、读写共享堆或调用其他函数。原生后端用 POSIX 或 Windows 线程。VM 使用 Python 工作线程，CPU 密集任务仍受 GIL 限制。

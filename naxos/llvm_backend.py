@@ -9,7 +9,7 @@ from llvmlite import binding as llvm, ir
 from .typesys import INTEGERS, REALS, parts
 from .bytecode import (
     BRANCHES, RUNTIME_ERROR,
-    Function, Instruction, Program,
+    Function, Instruction, Program, worker_safe,
 )
 
 I1 = ir.IntType(1)
@@ -98,6 +98,15 @@ class Module:
                 else:
                     args.append(I32 if typ == "bool" else TYPES[typ])
             self.declare(name, I32 if result == "bool" else TYPES[result], *args)
+        if "fork_join" in ops:
+            if self.windows:
+                self.declare("CreateThread", PTR, PTR, I64, PTR, PTR, I32, PTR)
+                self.declare("WaitForSingleObject", I32, PTR, I32)
+                self.declare("CloseHandle", I32, PTR)
+            else:
+                self.declare("pthread_create", I32, PTR, PTR, PTR, PTR)
+                self.declare("pthread_join", I32, I64, PTR)
+        self.workers = {}
         self.functions = {}
         for fn in program.functions.values():
             params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
@@ -204,13 +213,18 @@ class FunctionEmitter:
         self.roots = {r: self.b.gep(roots, [I64(i + 2)]) for i, r in enumerate(refs)}
         for addr in self.roots.values():
             self.b.store(PTR(None), addr)
-        self.runtime("nx_enter", self.b.bitcast(roots, PTR), I64(len(refs)))
+        self.local_only = worker_safe(fn)
+        if any(i.op == "fork_join" for i in fn.code):
+            self.thread = self.b.alloca(I64)
+        if not self.local_only:
+            self.runtime("nx_enter", self.b.bitcast(roots, PTR), I64(len(refs)))
         for i, param in enumerate(self.func.args[2:]):
             self.assign(i, param)
         self.scratch = self.b.alloca(I8, I32(64), name="digits")
         self.abort = self.func.append_basic_block("abort")
         ret = ir.IRBuilder(self.abort)
-        ret.call(module.ir.globals["nx_leave"], [])
+        if not self.local_only:
+            ret.call(module.ir.globals["nx_leave"], [])
         if fn.result == "void":
             ret.ret_void()
         else:
@@ -249,7 +263,8 @@ class FunctionEmitter:
                     yes, no = no, yes
                 b.cbranch(args[0], yes, no)
             elif inst.op == "ret":
-                self.runtime("nx_leave")
+                if not self.local_only:
+                    self.runtime("nx_leave")
                 if args:
                     b.ret(args[0])
                 else:
@@ -369,6 +384,41 @@ class FunctionEmitter:
             return self.slot_load(inst, addr)
         self.slot_store(addr, values[2])
 
+    def fork_pair(self, inst, left, right):
+        # A statically checked leaf needs no stack roots, allocation or error
+        # state. Only the first scalar slot is shared with the worker.
+        m, b = self.module, self.b
+        fn = m.functions[inst.data]
+        if inst.data not in m.workers:
+            ret = I32 if m.windows else PTR
+            wrapper = m.declare("thread." + inst.data, ret, PTR)
+            wrapper.linkage = "internal"
+            body = ir.IRBuilder(wrapper.append_basic_block("entry"))
+            addr = body.bitcast(wrapper.args[0], I64.as_pointer())
+            value = body.call(fn, [I32(1), PTR(None), body.load(addr)])
+            body.store(value, addr)
+            body.ret(ir.Constant(ret, None))
+            m.workers[inst.data] = wrapper
+        worker = b.bitcast(m.workers[inst.data], PTR)
+        pair = self.allocate(inst, I64(48), scan=True)
+        self.slot_store(pair, left)
+        if m.windows:
+            handle = self.runtime("CreateThread", PTR(None), I64(0), worker, pair, I32(0), PTR(None))
+            bad = b.icmp_unsigned("==", handle, PTR(None))
+        else:
+            status = self.runtime("pthread_create", b.bitcast(self.thread,PTR), PTR(None), worker, pair)
+            bad = b.icmp_signed("!=", status, I32(0))
+        self.guard(inst, bad, "thread creation failed")
+        second = b.call(fn, [I32(1), PTR(None), right])
+        if m.windows:
+            status = self.runtime("WaitForSingleObject", handle, I32(-1))
+            self.runtime("CloseHandle", handle)
+        else:
+            status = self.runtime("pthread_join", b.load(self.thread), PTR(None))
+        self.guard(inst, b.icmp_unsigned("!=", status, I32(0)), "thread join failed")
+        self.slot_store(b.gep(pair,[I64(24)]), second)
+        return pair
+
     def instruction(self, inst: Instruction, values):
         b = self.b
         op, data = inst.op, inst.data
@@ -451,6 +501,8 @@ class FunctionEmitter:
                 return self.slot_load(inst, b.gep(self.func.args[1], [I64(data * 24)]))
             case "address":
                 return b.ptrtoint(self.module.functions[data], I64)
+            case "fork_join":
+                return self.fork_pair(inst, x, y)
             case "trace_calls":
                 b.store(x, self.module.tracing)
             case "attempt":

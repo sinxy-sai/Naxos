@@ -14,6 +14,6 @@ root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 "$1" c "$2" > "$temp/app.c" || { cat "$temp/app.c" >&2; exit 1; }
-"$CLANG" --target="$3" --sysroot="$4" -std=c11 -I"$root/bootstrap" \
+"$CLANG" --target="$3" --sysroot="$4" -std=c11 -pthread -I"$root/bootstrap" \
     -Wno-override-module "$temp/app.c" "$root/naxos/runtime.ll" -o "$temp/program"
 mv "$temp/program" "$5"

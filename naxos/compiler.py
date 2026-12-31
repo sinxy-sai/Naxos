@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, fields, replace
 
 from . import ast
-from .bytecode import Function, Instruction, Program
+from .bytecode import Function, Instruction, Program, worker_safe
 from .lexer import Diagnostic, Token
 from .project import Project
 from .parser import Parser
@@ -35,6 +35,7 @@ BUILTINS = {
     "write_file": ((("str",), ("str",)), "void"),
     "append_file": ((("str",), ("str",)), "void"),
     "trace_calls": ((("bool",),), "void"),
+    "fork_join": (((), (), ()), "$tuple[int,int]"),
     "attempt": (((),), "void"),
     "collect": ((), "void"),
 }
@@ -116,6 +117,10 @@ def compile_project(project: Project) -> Program:
             functions[name] = Lowerer(types, fn, actual).compile(name)
         except Diagnostic as exc:
             project.report(exc)
+    for fn in functions.values():
+        for op in fn.code:
+            if op.op == "fork_join" and (op.data not in functions or not worker_safe(functions[op.data])):
+                project.report(Diagnostic(op.token, "worker must be a heap-free fn(int)->int leaf"))
     externals = {name: ([typ for _, typ in fn.params], fn.result)
                  for name, fn in types.functions.items() if fn.external}
     return Program(project.path, functions, {k for k in types.enums if not types.boxed(k)}, externals)
@@ -664,6 +669,16 @@ class Lowerer:
         if expr.element:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")
+        if name == "fork_join":
+            if len(expr.args) != 3 or not isinstance(expr.args[0], ast.Name):
+                raise Diagnostic(t, "expected a named worker and two integers")
+            worker = expr.args[0].token
+            if self.lookup(worker, optional=True):
+                raise Diagnostic(worker, "worker must be a top-level function")
+            args = [self.expression(arg) for arg in expr.args[1:]]
+            for r in args:
+                self.expect_type(t, r, "int")
+            return self.value(t, name, "$tuple[int,int]", *args, data=worker.text)
         callback = self.expression(expr.callee) if expr.callee else None
         args = [self.expression(arg) for arg in expr.args]
         if name == "slice" and len(args) == 3 and self.types[args[0]] != "str":
