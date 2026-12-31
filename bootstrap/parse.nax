@@ -71,6 +71,14 @@ fn type_params(p: Cursor, n: Node) {
 fn parse_type(p: Cursor) -> str {
     let t = take(p);
     let k = t.kind;
+    if k == "(" {
+        let mut tuple_type = "$tuple[" + parse_type(p);
+        need(p, ",");
+        tuple_type += "," + parse_type(p);
+        while accept(p, ",") { tuple_type += "," + parse_type(p); }
+        need(p, ")");
+        return tuple_type + "]";
+    }
     if k == "fn" {
         need(p, "(");
         let mut args = "";
@@ -129,6 +137,11 @@ fn prefix(p: Cursor) -> Node {
         child(e, block(p));
     } else if k == "(" {
         e = expression(p, 1);
+        if accept(p, ",") {
+            e = child(node(t, "tuple", ""), e);
+            child(e, expression(p, 1));
+            while accept(p, ",") { child(e, expression(p, 1)); }
+        }
         need(p, ")");
     } else if k == "name" {
         if accept(p, ":") {
@@ -248,6 +261,18 @@ fn statement(p: Cursor) -> Node {
         return stmt;
     }
     if accept(p, "let") {
+        if accept(p, "(") {
+            stmt = node(t, "unpack", "let");
+            while true {
+                let name = need(p, "name");
+                child(stmt, node(name, "binding", name.raw));
+                if !accept(p, ",") { break; }
+            }
+            need(p, ")");
+            child(stmt, expression_after_equal(p));
+            need(p, ";");
+            return stmt;
+        }
         let mut kind = "let";
         if accept(p, "mut") { kind = "mut"; }
         let name = need(p, "name");
@@ -263,6 +288,16 @@ fn statement(p: Cursor) -> Node {
         let op = peek(p).kind;
         if op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" {
             let operator = take(p);
+            if e.tag == "tuple" && op == "=" {
+                stmt = node(t, "unpack", "=");
+                for name in e.kids {
+                    if name.tag != "name" { parse_error(p, t, "invalid tuple target"); }
+                    child(stmt, name);
+                }
+                child(stmt, expression(p, 1));
+                need(p, ";");
+                return stmt;
+            }
             if e.tag != "name" && e.tag != "index" && e.tag != "member" {
                 parse_error(p, t, "invalid assignment target");
             }

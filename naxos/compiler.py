@@ -125,6 +125,8 @@ def check_template(fn, types):
             local = scope.copy()
             for item in node:
                 check(item, local)
+                if isinstance(item, ast.Unpack) and item.declare:
+                    local.update(t.text for t in item.names)
                 if isinstance(item, ast.Let):
                     local.add(item.token.text)
             return
@@ -229,7 +231,24 @@ class Lowerer:
 
     def statement(self, stmt: ast.Stmt) -> bool:
         t = stmt.token
-        if isinstance(stmt, ast.Let):
+        if isinstance(stmt, ast.Unpack):
+            obj = self.expression(stmt.value)
+            kind, items = parts(self.types[obj])
+            if kind != "$tuple" or len(items) != len(stmt.names):
+                raise Diagnostic(t, "expected a tuple of matching arity")
+            for i, (name, typ) in enumerate(zip(stmt.names, items)):
+                if name.text == "_":
+                    continue
+                if stmt.declare:
+                    dst = self.bind(name, typ, False)
+                else:
+                    binding = self.lookup(name)
+                    if not binding.mutable:
+                        raise Diagnostic(name, "immutable tuple target")
+                    dst = binding.reg
+                    self.expect_type(name, dst, typ)
+                self.emit(name, "getfield", obj, dst=dst, data=i)
+        elif isinstance(stmt, ast.Let):
             reg = self.expression(stmt.value)
             if stmt.annotation:
                 self.expect_type(t, reg, self.resolve(t, stmt.annotation))
@@ -461,6 +480,10 @@ class Lowerer:
 
     def expression(self, expr: ast.Expr) -> int:
         t = expr.token
+        if isinstance(expr, ast.TupleExpr):
+            args = [self.expression(e) for e in expr.items]
+            typ = "$tuple[" + ",".join(self.types[r] for r in args) + "]"
+            return self.value(t, "record", typ, *args)
         if isinstance(expr, ast.Lambda):
             return self.closure(expr)
         if isinstance(expr, ast.Try):

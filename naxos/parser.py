@@ -196,6 +196,14 @@ class Parser:
         return params
 
     def value_type(self) -> str:
+        if self.accept("("):
+            items = [self.value_type()]
+            self.expect(",")
+            items.append(self.value_type())
+            while self.accept(","):
+                items.append(self.value_type())
+            self.expect(")")
+            return "$tuple[" + ",".join(items) + "]"
         if self.accept("fn"):
             self.expect("(")
             params = []
@@ -265,6 +273,15 @@ class Parser:
             return ast.While(token, self.expression(), self.block())
         stmt: ast.Stmt
         if self.accept("let"):
+            if self.accept("("):
+                names = [self.expect("name")]
+                while self.accept(","):
+                    names.append(self.expect("name"))
+                self.expect(")")
+                self.expect("=")
+                stmt = ast.Unpack(token, names, self.expression(), True)
+                self.expect(";")
+                return stmt
             mutable = self.accept("mut")
             name = self.expect("name")
             annotation = self.value_type() if self.accept(":") else None
@@ -279,6 +296,10 @@ class Parser:
             expr = self.expression()
             if self.token.kind in ("=", "+=", "-=", "*=", "/=", "%="):
                 op = self.take()
+                if isinstance(expr, ast.TupleExpr) and op.kind == "=" and all(isinstance(e, ast.Name) for e in expr.items):
+                    stmt = ast.Unpack(token, [e.token for e in expr.items], self.expression(), False)
+                    self.expect(";")
+                    return stmt
                 if not isinstance(expr, (ast.Name, ast.Index, ast.Member)):
                     raise Diagnostic(token, "invalid assignment target")
                 stmt = ast.Assign(token, expr, op, self.expression())
@@ -311,6 +332,11 @@ class Parser:
             expr = ast.Lambda(token, params, result, self.block())
         elif self.accept("("):
             expr = self.expression()
+            if self.accept(","):
+                items = [expr, self.expression()]
+                while self.accept(","):
+                    items.append(self.expression())
+                expr = ast.TupleExpr(token, items)
             self.expect(")")
         elif self.accept("name"):
             if self.accept(":"):
