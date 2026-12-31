@@ -51,7 +51,7 @@ def arguments() -> argparse.ArgumentParser:
     build = commands.add_parser("build", help="link a native executable (AOT)")
     build.add_argument("--incremental", action="store_true", help="reuse unchanged executable")
     emit = commands.add_parser("emit", help="inspect bytecode or LLVM output")
-    emit.add_argument("--kind", choices=("bytecode", "ssa", "llvm", "asm", "obj"), default="bytecode")
+    emit.add_argument("--kind", choices=("bytecode", "nxb", "ssa", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit, lock, test):
         cmd.add_argument("--bootstrap", type=Path, metavar="COMPILER",
                          help="use a trusted self-hosted compiler for typed bytecode")
@@ -141,6 +141,17 @@ def dispatch(args) -> int:
                         getattr(args, "version", None))
         return 0
     path = args.source
+    if args.command == "run" and path.suffix == ".nxb":
+        from . import image
+        if args.mode != "vm" or args.lib or args.bootstrap or args.locked:
+            raise ValueError("NXB v1 requires plain VM execution")
+        with path.open("rb") as stream:
+            program = image.loads(stream.read(image.MAX_SIZE+64))
+        # CLI settings can tighten but never weaken limits embedded in an image.
+        program.limits = Limits(min(program.limits.heap,args.heap_limit),
+                                min(program.limits.input,args.input_limit),
+                                min(program.limits.depth,args.max_depth))
+        return execute(program, sys.stdin.buffer, sys.stdout.buffer, sys.stderr.buffer, args.argv)
     if path.suffix != ".nax":
         raise ValueError("source file must have the .nax extension")
     project = Project(str(path), recover=args.command == "check")
@@ -228,10 +239,11 @@ def dispatch(args) -> int:
             incremental.stamp(output, key, save=True)
         print(output)
         return 0
-    if args.kind == "obj" and output is None:
-        raise ValueError("emit --kind obj requires -o FILE")
-    from . import ssa
-    data = (ssa.listing(program).encode() if args.kind == "ssa"
+    if args.kind in ("obj", "nxb") and output is None:
+        raise ValueError(f"emit --kind {args.kind} requires -o FILE")
+    from . import ssa, image
+    data = (image.dumps(program) if args.kind == "nxb"
+            else ssa.listing(program).encode() if args.kind == "ssa"
             else program.listing(args.debug).encode() if args.kind == "bytecode"
             else native(program, args.O, args.debug).emit(args.kind))
     if output:

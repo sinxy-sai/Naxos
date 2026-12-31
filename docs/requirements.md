@@ -179,3 +179,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - SSA 与数据流分析。见语法手册与 tests/test_features.py。
 - 三级优化。见语法手册与 tests/test_features.py。
 - GC 活跃根与资源配置。见语法手册与 tests/test_features.py。
+- 独立字节码 NXB v1。见语法手册与 tests/test_features.py。
