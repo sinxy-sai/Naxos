@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .compiler import compile_project
 from .project import Project
-from . import packages, incremental, ffi
+from . import packages, incremental, ffi, optimizer
 from .lexer import Diagnostic
 from .vm import execute
 
@@ -129,6 +129,8 @@ def dispatch(args) -> int:
     if args.command == "check":
         print(f"{path}: OK")
         return 0
+    if args.O:
+        program = optimizer.optimize(program)
     if args.command in ("run", "build") and program.externals and not args.lib:
         raise ValueError("extern functions require --lib PATH to a trusted shared library")
     if args.command == "run":
@@ -158,12 +160,16 @@ def dispatch(args) -> int:
                    or (output.exists() and any(output.samefile(src) for src in project.sources))):
         raise ValueError("refusing to overwrite a Naxos source file")
     if args.command == "build":
+        key = None
         if args.incremental and not args.lib:
             key = incremental.fingerprint(project.sources, args.O, args.debug)
             if incremental.stamp(output, key):
                 print(f"{output}: up to date")
                 return 0
-        native(program, args.O, args.debug).build(output, args.lib)
+        if key:
+            incremental.build(program, output, args.O, args.debug)
+        else:
+            native(program, args.O, args.debug).build(output, args.lib)
         if args.incremental and not args.lib:
             incremental.stamp(output, key, save=True)
         print(output)

@@ -217,3 +217,31 @@ class FeatureTests(unittest.TestCase):
                 self.assertIn(b"1 tests, 0 failures", result[1])
             path.write_text("fn test_bad()->bool{return false;}")
             self.assertEqual(invoke("test", path)[0], 1)
+
+    def test_optimization(self):
+        self.src.write_text("fn main(){ if false { print(1/0); } print(6*7); }")
+        before = invoke("emit", self.src, "-O0")[1]
+        after = invoke("emit", self.src, "-O1")[1]
+        self.assertIn(b"br_false", before)
+        self.assertNotIn(b"br_false", after)
+        self.assertIn(b"const 42", after)
+        self.assertNotIn(b" / ", after)
+
+    def test_module_cache(self):
+        dep = self.folder / "helper.nax"
+        self.src.write_text('import "helper.nax"; fn main(){ print(answer()); }')
+        dep.write_text("fn answer()->int { return 1; }")
+        exe = self.folder / "cached.exe"
+        args = ("build", self.src, "-o", exe, "--incremental")
+        self.assertEqual(invoke(*args)[0], 0)
+        dep.write_text("fn answer()->int { return 2; }")
+        status, out, err = invoke(*args)
+        self.assertEqual(status, 0, err)
+        self.assertIn(b"reuse ", out)
+        self.assertIn(b"compile ", out)
+        self.assertEqual(subprocess.check_output([exe]), b"2\n")
+        for obj in (self.folder / "cached.exe.nax-objects").glob("*.o"):
+            obj.write_bytes(b"corrupt")
+        dep.write_text("fn answer()->int { return 3; }")
+        self.assertNotIn(b"reuse ", invoke(*args)[1])
+        self.assertEqual(subprocess.check_output([exe]), b"3\n")
