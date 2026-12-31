@@ -22,3 +22,5 @@ Thumbs.db
 .vscode/
 /Naxos-B3.zip
 *.nax-build
+
+.naxos/packages/

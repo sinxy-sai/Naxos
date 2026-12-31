@@ -175,3 +175,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 系统库、时间、路径和随机数。见语法手册与 tests/test_features.py。
 - JSON。见语法手册与 tests/test_features.py。
 - 二进制流与文件系统。见语法手册与 tests/test_features.py。
+- 远程依赖与版本约束。见语法手册与 tests/test_features.py。
