@@ -1,4 +1,4 @@
-"""Local, path-based package dependencies. No downloads or install scripts."""
+"""Local and pinned Git dependencies. Compilation is always offline."""
 
 from hashlib import sha256
 from importlib.resources import files
@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 MANIFEST = "naxos.json"
 
 
-def dependencies(path: Path) -> dict[str, str]:
+def dependencies(path: Path) -> dict:
     try:
         data = json.loads(path.read_text("utf-8-sig"))
     except (ValueError, OSError) as exc:
@@ -20,12 +20,17 @@ def dependencies(path: Path) -> dict[str, str]:
             or not isinstance(data["dependencies"], dict)):
         raise ValueError(f"{path}: expected an object containing 'dependencies'")
     for name, folder in data["dependencies"].items():
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) or not isinstance(folder, str) or not folder:
+        if isinstance(folder, dict):
+            from .registry import validate
+            validate(folder)
+        elif not isinstance(folder, str) or not folder:
+            raise ValueError(f"{path}: invalid dependency {name!r}")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
             raise ValueError(f"{path}: invalid dependency {name!r}")
     return data["dependencies"]
 
 
-def manage(action: str, name=None, folder=None):
+def manage(action: str, name=None, folder=None, version=None):
     path = Path(MANIFEST)
     if action == "init":
         with path.open("x", encoding="utf-8") as f:
@@ -36,7 +41,16 @@ def manage(action: str, name=None, folder=None):
         for key in sorted(deps):
             print(f"{key} = {deps[key]}")
         return
-    if action == "add":
+    if action in ("fetch", "update"):
+        from .registry import install
+        for key, spec in deps.items():
+            if isinstance(spec, dict):
+                deps[key] = install(key, spec["git"], spec["require"],
+                                    spec if action == "fetch" else None)
+    elif action == "add" and version:
+        from .registry import install
+        deps[name] = install(name, folder, version)
+    elif action == "add":
         if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) or not Path(folder).is_dir():
             raise ValueError("expected a package identifier and an existing local directory")
         deps[name] = folder
@@ -44,7 +58,7 @@ def manage(action: str, name=None, folder=None):
         if name not in deps:
             raise ValueError(f"unknown dependency '{name}'")
         del deps[name]
-    path.write_text(json.dumps({"dependencies": deps}, indent=2, sort_keys=True) + "\n", "utf-8")
+    write_lock(path, {"dependencies": deps})
 
 
 STD = Path(__file__).resolve().parent / "std"
@@ -70,7 +84,14 @@ def resolve(parent: Path, spec: str) -> Path:
             deps = dependencies(manifest)
             if name not in deps:
                 raise ValueError(f"unknown dependency '{name}'")
-            base = (ancestor / deps[name]).resolve()
+            dep = deps[name]
+            if isinstance(dep, dict):
+                from .registry import cache
+                base = cache(ancestor, name, dep["commit"])
+                if not base.is_dir():
+                    raise ValueError(f"missing {name}, run naxos pkg fetch")
+            else:
+                base = (ancestor / dep).resolve()
             path = (base / member).resolve()
             if not member or not path.is_relative_to(base):
                 raise ValueError(f"invalid package path '{spec}'")

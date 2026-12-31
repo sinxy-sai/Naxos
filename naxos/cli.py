@@ -28,16 +28,19 @@ def arguments() -> argparse.ArgumentParser:
     fmt.add_argument("--check", action="store_true", help="report files without changing them")
     commands.add_parser("repl", help="start an interactive VM session")
     commands.add_parser("lsp", help="serve Language Server Protocol over stdio")
-    pkg = commands.add_parser("pkg", help="manage local dependencies in naxos.json")
+    pkg = commands.add_parser("pkg", help="manage local and Git dependencies in naxos.json")
     actions = pkg.add_subparsers(dest="action", required=True)
     actions.add_parser("init")
     actions.add_parser("list")
+    actions.add_parser("fetch", help="restore Git dependencies at their pinned commits")
+    actions.add_parser("update", help="resolve Git constraints again")
     lock = actions.add_parser("lock", help="pin resolved imports for an entry file")
     lock.add_argument("source", type=Path, metavar="FILE.nax")
     actions.add_parser("remove").add_argument("name")
     add = actions.add_parser("add")
     add.add_argument("name")
     add.add_argument("folder")
+    add.add_argument("--version", help="Git release constraint e.g. ^1.2.3, ~1.2.3 or 1.2.3")
     test = commands.add_parser("test", help="discover *_test.nax files and run test_* functions")
     test.add_argument("source", type=Path, nargs="?", default=Path("."))
     test.add_argument("--mode", choices=("vm", "jit", "aot"), default="vm")
@@ -130,7 +133,8 @@ def dispatch(args) -> int:
     if args.command == "test":
         return run_tests(args.source, args.mode, args.bootstrap)
     if args.command == "pkg" and args.action != "lock":
-        packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None))
+        packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None),
+                        getattr(args, "version", None))
         return 0
     path = args.source
     if path.suffix != ".nax":

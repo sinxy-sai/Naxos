@@ -434,3 +434,7 @@ std/json.nax 的 parse 和 stringify_json 返回 Option。Value 覆盖六种 JSO
 ### 二进制流与文件系统
 
 std/filesystem.nax 使用可选 host 库，支持 r、w、a、r+，显式 close，seek/tell/flush，目录枚举、创建与删除，元数据、复制与重命名。最多同时打开 64 个流。单次 read 和目录名总量上限为 64 KiB。读取到末尾返回 Some(空串)，出错返回 None。copy 使用整文件读取上限。
+
+### 远程依赖与版本约束
+
+naxos pkg add util https://example.org/util.git --version ^1.2.3 选择最新兼容的稳定标签并在 naxos.json 固定提交。支持精确版本、^、~、* 和 file URI。pkg fetch 恢复固定版本，pkg update 重新求解直接依赖。仅导出普通 .nax 源文件，编译离线进行。导入图仍可通过 pkg lock 和 --locked 验证。
