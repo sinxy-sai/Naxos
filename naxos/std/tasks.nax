@@ -1,0 +1,27 @@
+// Cooperative round-robin scheduling. Each poll runs one continuation.
+pub fn join<A,B>(a:Task<A>, b:Task<B>)->(A,B) {
+    while a.cached.tag!=0 || b.cached.tag!=0 {
+        a.poll();
+        b.poll();
+    }
+    return (await a,await b);
+}
+
+pub fn gather<T>(tasks:vec[Task<T>])->vec[T] {
+    let mut more = true;
+    while more {
+        more = false;
+        for task in tasks {
+            if task.poll().tag == 1 { more = true; }
+        }
+    }
+    let out = vec[T]();
+    for task in tasks { push(out,await task); }
+    return out;
+}
+
+pub fn race<T>(a:Task<T>, b:Task<T>)->T {
+    while a.poll().tag!=0 && b.poll().tag!=0 {}
+    if a.cached.tag==0 { return await a; }
+    return await b;
+}

@@ -474,3 +474,7 @@ std/net.nax 使用可选 host 库，提供 TCP 客户端、仅绑定本机回环
 ### 多线程分叉和汇合
 
 fork_join(worker, a, b) 在工作线程和调用线程分别执行 worker(a) 和 worker(b)，完成后按输入顺序返回二元组。worker 必须是独立的 fn(int)->int 叶函数，仅使用整数和布尔值、无陷阱运算与控制流，不能捕获环境、读写共享堆或调用其他函数。原生后端用 POSIX 或 Windows 线程。VM 使用 Python 工作线程，CPU 密集任务仍受 GIL 限制。
+
+### 协程与协作式异步运行时
+
+async fn f(x:int)->int 创建惰性 Task<int>，await task 取得并缓存结果。函数外层的 yield; 挂起一次，let x = await child; 保存子任务并在后续轮次轮询。其余表达式中的 await 同步驱动到完成。标准库 std/tasks.nax 提供轮询式 join、gather 和 race。跨挂起点捕获的局部变量服从闭包快照规则，需共享修改时用记录。当前要求显式返回类型，yield 只能出现在异步函数最外层，阻塞 I/O 会阻塞当前调度线程。

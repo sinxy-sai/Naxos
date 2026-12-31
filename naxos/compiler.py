@@ -63,6 +63,25 @@ def compile_project(project: Project) -> Program:
     types = Types()
     for item in Parser("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}").parse():
         types.define(item)
+    for item in Parser("""struct Task<T> { resume:fn()->Option<T>, cached:Option<T> }
+impl<T> Task<T> {
+    fn poll(self:Task<T>)->Option<T> {
+        if self.cached.tag == 1 {
+            let step = self.resume;
+            self.cached = step();
+        }
+        return self.cached;
+    }
+    fn wait(self:Task<T>)->T {
+        let mut v = self.poll();
+        while v.tag == 1 { v = self.poll(); }
+        match v { Some(x)=>{return x;} None=>{return self.wait();} }
+    }
+}""", project.path).parse():
+        if isinstance(item, ast.Function):
+            types.declare(item)
+        else:
+            types.define(item)
     for item in project.types:
         try:
             if item.token.text in BUILTINS or item.token.text == "main":

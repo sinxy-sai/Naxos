@@ -172,16 +172,17 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 字符、UTF-8 与插值。见语法手册与 tests/test_features.py。
 - 捕获运行时错误和追踪调用点。见语法手册与 tests/test_features.py。
 - 六个基础模块的扩展。见语法手册与 tests/test_features.py。
-- 系统库、时间、路径和随机数。见语法手册与 tests/test_features.py。
+- 系统库、时间、路径和随机数。见语法手册与 tests/test_host.py。
 - JSON。见语法手册与 tests/test_features.py。
-- 二进制流与文件系统。见语法手册与 tests/test_features.py。
-- 远程依赖与版本约束。见语法手册与 tests/test_features.py。
-- SSA 与数据流分析。见语法手册与 tests/test_features.py。
-- 三级优化。见语法手册与 tests/test_features.py。
-- GC 活跃根与资源配置。见语法手册与 tests/test_features.py。
-- 独立字节码 NXB v1。见语法手册与 tests/test_features.py。
-- 独立自举与跨目标生成。见语法手册与 tests/test_features.py。
-- 静态检查、API 文档和编辑器。见语法手册与 tests/test_features.py。
-- VS Code 与虚拟机调试。见语法手册与 tests/test_features.py。
-- TCP 网络库。见语法手册与 tests/test_features.py。
+- 二进制流与文件系统。见语法手册与 tests/test_host.py。
+- 远程依赖与版本约束。见语法手册与 tests/test_registry.py。
+- SSA 与数据流分析。见语法手册与 tests/test_ir.py。
+- 三级优化。见语法手册与 tests/test_ir.py。
+- GC 活跃根与资源配置。见语法手册与 tests/test_ir.py。
+- 独立字节码 NXB v1。见语法手册与 tests/test_ir.py。
+- 独立自举与跨目标生成。见语法手册与 tests/test_bootstrap.py。
+- 静态检查、API 文档和编辑器。见语法手册与 tests/test_tools.py。
+- VS Code 与虚拟机调试。见语法手册与 tests/test_tools.py。
+- TCP 网络库。见语法手册与 tests/test_host.py。
 - 多线程分叉和汇合。见语法手册与 tests/test_features.py。
+- 协程与协作式异步运行时。见语法手册与 tests/test_features.py。

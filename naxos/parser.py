@@ -158,6 +158,7 @@ class Parser:
         raise Diagnostic(expr.token, "expected a constant expression")
 
     def function(self, signature=False) -> ast.Function:
+        asynchronous = self.accept("async")
         external = self.accept("extern")
         self.expect("fn")
         name = self.expect("name")
@@ -168,10 +169,73 @@ class Parser:
         result = "void"
         if self.accept("->") and not self.accept("void"):
             result = self.value_type()
+        if asynchronous:
+            if signature or external or result == "void":
+                raise Diagnostic(name, "async fn requires a body and a result type")
+            body = self.coroutine(name, result)
+            return ast.Function(name, params, "Task["+result+"]", body, generics, bounds=tuple(bounds))
         if external or signature:
             self.expect(";")
             return ast.Function(name, params, result, [], generics, external)
         return ast.Function(name, params, result, self.block(), generics, bounds=tuple(bounds))
+
+    def coroutine(self, token, result):
+        """Split a lazy coroutine at yield and direct await bindings.
+
+        The next closure captures the live lexical environment. Each poll runs
+        one segment. Internal names cannot be written in a source identifier.
+        """
+        from dataclasses import fields
+        def name(s):
+            return replace(token, kind="name", text=s)
+        option = "Option[" + result + "]"
+        kind = ast.Name(name(option))
+        empty = ast.Member(name("None"), kind)
+        pending = ast.Return(token, empty)
+        task = ast.Name(name("$task"))
+        assign = replace(token, kind="=", text="=")
+
+        def wrap(stmt):
+            if isinstance(stmt, ast.Return):
+                if not stmt.value:
+                    raise Diagnostic(stmt.token, "async return requires a value")
+                stmt.value = ast.Call(name("Some"), [stmt.value], receiver=kind)
+            elif isinstance(stmt, ast.Node) and not isinstance(stmt,ast.Lambda):
+                for field in fields(stmt):
+                    wrap(getattr(stmt,field.name))
+            elif isinstance(stmt,list):
+                for x in stmt:
+                    wrap(x)
+
+        def install(body):
+            step = ast.Lambda(token, [], option, body)
+            return ast.Assign(token, ast.Member(name("resume"),task), assign, step)
+
+        def segment():
+            body = []
+            while not self.accept("}"):
+                if self.accept("yield"):
+                    self.expect(";")
+                    return [*body, install(segment()), pending]
+                stmt = self.statement()
+                if (isinstance(stmt, ast.Let) and isinstance(stmt.value, ast.Call)
+                        and stmt.value.token.kind == "await"):
+                    sub = name("$sub"+str(self.pos))
+                    ready = name("$ready"+str(self.pos))
+                    body.append(ast.Let(sub,False,None,stmt.value.receiver))
+                    stmt.value = ast.Name(ready)
+                    poll = ast.Call(name("poll"), [], receiver=ast.Name(sub))
+                    arms = [ast.Arm(name("None"), [], [pending]),
+                            ast.Arm(name("Some"), [ready], [stmt,*segment()])]
+                    return [*body,install([ast.Match(token,poll,arms)]),pending]
+                wrap(stmt)
+                body.append(stmt)
+            return body
+
+        self.expect("{")
+        initial = ast.Lambda(token, [], option, [pending])
+        create = ast.Call(name("Task["+result+"]"), [initial,empty])
+        return [ast.Let(task.token,False,None,create),install(segment()),ast.Return(token,task)]
 
     def generics(self, bounds=None):
         if not self.accept("<"):
@@ -356,6 +420,8 @@ class Parser:
 
     def prefix(self) -> ast.Expr:
         token = self.token
+        if self.accept("await"):
+            return ast.Call(replace(token, text="wait"), [], receiver=self.prefix())
         if self.accept("-") or self.accept("!") or self.accept("~"):
             return ast.Unary(token, self.prefix())
         expr: ast.Expr
