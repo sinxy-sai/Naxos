@@ -725,7 +725,7 @@ fn operation_value(f: Function, n: Node, op: str, a: int, b: int) -> int {
            (has(f.mod.decls, head(t)) && f.mod.decls[head(t)].tag == "enum" && !boxed(f.mod.decls[head(t)])) {
             return produce(f, n, op, "bool", args, "");
         }
-    } else if t == "int" || (t == "float" && op != "%") {
+    } else if t == "int" || (t == "float" && op != "%" && (precedence(op) == 4 || precedence(op) >= 9)) {
         if precedence(op) == 4 { return produce(f, n, op, "bool", args, ""); }
         return produce(f, n, op, t, args, "");
     }
@@ -958,6 +958,11 @@ fn value(f: Function, n: Node) -> int {
     if k == "unary" {
         if s == "-" && n.kids[0].tag == "number" { return integer(f, n.kids[0], true); }
         let r = value(f, n.kids[0]);
+        if s == "~" {
+            require(f,n,r,"int");
+            let bits = produce(f,n,"const","int",vec[int](),"-1");
+            return produce(f,n,"^","int",two(r,bits),"");
+        }
         if s == "!" {
             require(f, n, r, "bool");
             return produce(f, n, "not", "bool", one(r), "");

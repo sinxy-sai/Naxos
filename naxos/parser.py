@@ -9,7 +9,8 @@ from .lexer import Diagnostic, Token, lex, string_value
 PRECEDENCE = {
     "||": 1, "&&": 2, "==": 3, "!=": 3,
     "<": 4, ">": 4, "<=": 4, ">=": 4,
-    "+": 5, "-": 5, "*": 6, "/": 6, "%": 6,
+    "|": 5, "^": 6, "&": 7, "<<": 8, ">>": 8,
+    "+": 9, "-": 9, "*": 10, "/": 10, "%": 10,
 }
 
 
@@ -37,9 +38,9 @@ class Parser:
 
     def expect(self, kind: str) -> Token:
         # Only a type delimiter can consume the first half of >=.
-        if kind == ">" and self.token.kind == ">=":
+        if kind == ">" and self.token.kind in (">=", ">>"):
             t = self.token
-            self.tokens[self.pos] = replace(t, kind="=", text="=", column=t.column + 1)
+            self.tokens[self.pos] = replace(t, kind=t.kind[1], text=t.text[1], column=t.column + 1)
             return replace(t, kind=">", text=">")
         if self.token.kind != kind:
             actual = repr(self.token.text) if self.token.text else "end of file"
@@ -137,6 +138,9 @@ class Parser:
         if isinstance(expr, ast.Binary):
             a, b = self.constant(expr.left), self.constant(expr.right)
             op = expr.token.kind
+            if type(a) is type(b) is int and op in ("&", "|", "^", "<<", ">>"):
+                return signed({"&": a & b, "|": a | b, "^": a ^ b,
+                               "<<": a << (b & 63), ">>": a >> (b & 63)}[op])
             if type(a) is type(b) is int and op in ("+", "-", "*", "/", "%"):
                 if op in ("/", "%"):
                     if not b:
@@ -323,7 +327,7 @@ class Parser:
 
     def prefix(self) -> ast.Expr:
         token = self.token
-        if self.accept("-") or self.accept("!"):
+        if self.accept("-") or self.accept("!") or self.accept("~"):
             return ast.Unary(token, self.prefix())
         expr: ast.Expr
         if self.accept("["):
@@ -380,6 +384,11 @@ class Parser:
             expr = ast.Literal(token, value)
         elif self.accept("number"):
             digits = token.text.lstrip("0") or "0"
+            if token.text[:2].lower() in ("0x", "0o", "0b"):
+                value = int(token.text, 0)
+                if value > 2**63:
+                    raise Diagnostic(token, "integer literal out of range")
+                digits = str(value)
             if len(digits) > 19:
                 raise Diagnostic(token, "integer literal out of range")
             expr = ast.Literal(token, int(digits))

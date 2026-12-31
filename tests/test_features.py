@@ -322,3 +322,15 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"7\n4\n2\nab\n0\n")
         self.reject("fn main(){let v=[1,true];}", "fn main(){let v=[2]; let x=v[false..1];}")
+
+    def test_bits(self):
+        self.compare("""
+            const MASK=0xf << 4;
+            fn main(){
+                print(MASK | 0b11);
+                print((~0o7 & 0xff) ^ 1);
+                print(-8 >> 2); print(1<<65);
+                print(2.5E-1 * 1e3);
+            }
+        """, b"243\n249\n-2\n2\n250\n")
+        self.reject("fn main(){print(1.0 & 1.0);}", "fn main(){print(0b9);}")
