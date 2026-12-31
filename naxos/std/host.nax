@@ -1,0 +1,17 @@
+extern fn ffi_nx_byte(i:int) -> int;
+
+// Balanced concatenation keeps copies logarithmic in the length.
+fn chunk(start:int, end:int) -> str {
+    if end-start <= 16 {
+        let mut s = "";
+        for i in start..end { s += byte_str(ffi_nx_byte(i)); }
+        return s;
+    }
+    let mid = (start+end)/2;
+    return chunk(start,mid) + chunk(mid,end);
+}
+
+pub fn take(size:int) -> Option<str> {
+    if size < 0 || size > 65536 { return Option::<str>.None; }
+    return Option::<str>.Some(chunk(0,size));
+}

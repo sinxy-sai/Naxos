@@ -40,6 +40,8 @@ class Project:
                 continue
             name = tokens[i+1].text
             public = i > 0 and tokens[i-1].kind == "pub"
+            if i and tokens[i-1].kind == "extern":
+                continue  # C symbols retain their ABI names in isolated modules.
             if isolated and name != "main":
                 names[name] = prefix + name
                 if public:

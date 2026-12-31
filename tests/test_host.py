@@ -1,0 +1,43 @@
+"""The optional system library uses the same explicit ABI as user libraries."""
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests.test_backends import invoke, MODES
+
+
+class HostTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.folder = Path(temp.name)
+        cls.lib = cls.folder / ("host.dll" if os.name == "nt" else "host.so")
+        cls.src = cls.folder / "host.nax"
+        code, _, error = invoke("host", "-o", cls.lib)
+        if code:
+            raise RuntimeError(error)
+
+    def compare(self, src, expected, *args):
+        self.src.write_text(src, "utf-8")
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                result = invoke("run", self.src, "--mode", mode, "--lib", self.lib, "--", *args)
+                self.assertEqual(result, (0, expected, b""))
+
+    def test_host(self):
+        self.compare("""
+            import "std/time.nax" as t;
+            import "std/os.nax" as os;
+            import "std/random.nax" as r;
+            import "std/path.nax" as p;
+            fn main(){
+                let start = t::monotonic_ms();
+                print(t::sleep_ms(1) && t::monotonic_ms()>=start && t::unix_ms()>0);
+                print(p::join("/a/b","../c"));
+                print(r::seeded(0).next());
+                match os::cwd() { Some(s)=>{print(len(s)>0);} None=>{} }
+                print(os::args()[0]);
+            }
+        """, b"true\n/a/c\n48270\ntrue\narg\n", "arg")

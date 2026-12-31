@@ -172,3 +172,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 字符、UTF-8 与插值。见语法手册与 tests/test_features.py。
 - 捕获运行时错误和追踪调用点。见语法手册与 tests/test_features.py。
 - 六个基础模块的扩展。见语法手册与 tests/test_features.py。
+- 系统库、时间、路径和随机数。见语法手册与 tests/test_features.py。
