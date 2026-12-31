@@ -87,7 +87,7 @@ fn builtin(s: str) -> bool {
     return s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
            s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
-           s == "write_file" || s == "append_file";
+           s == "try_read_file" || s == "write_file" || s == "append_file";
 }
 
 fn enqueue(m: Module, d: Node, name: str, actual: map[str]) -> Function {
@@ -393,6 +393,14 @@ fn call(f: Function, n: Node) -> int {
     }
     if m.bad { return -1; }
     let mut name = resolve_type(f, n.value);
+    if name == "try_read_file" {
+        if len(args) != 1 || typ(f, args[0]) != "str" { return reject(f, n, "expected a path"); }
+        let tag = produce(f, n, "const", "int", vec[int](), "1");
+        let err = produce(f, n, "const", "str", vec[int](), "\"file read error\"");
+        let obj = produce(f, n, "record", "Result[str,str]", two(tag, err), "");
+        emit(f, n, "read_into", -1, two(args[0], obj), "");
+        return obj;
+    }
     if builtin(name) { return produce(f, n, name, intrinsic(f, n, args), args, ""); }
     if !has(m.decls, head(name)) { return reject(f, n, "unknown function " + name); }
     let d = m.decls[head(name)];
@@ -609,6 +617,23 @@ fn value(f: Function, n: Node) -> int {
     let k = n.tag;
     let s = n.value;
     if k == "name" { return lookup(f, n, false); }
+    if k == "try" {
+        let obj = value(f, n.kids[0]);
+        let t = typ(f, obj);
+        let kind = head(t);
+        let fields = arguments_of(t);
+        if (kind != "Result" && kind != "Option") || head(f.result) != kind ||
+           (kind == "Result" && fields[1] != arguments_of(f.result)[1]) {
+            return reject(f, n, "incompatible propagation and return types");
+        }
+        let tag = produce(f, n, "getfield", "int", one(obj), "0");
+        let zero = produce(f, n, "const", "int", vec[int](), "0");
+        let ok = produce(f, n, "==", "bool", two(tag, zero), "");
+        let skip = emit(f, n, "br_true", -1, one(ok), "");
+        emit(f, n, "ret", -1, one(obj), "");
+        skip.data = text(len(f.ops));
+        return produce(f, n, "getfield", fields[0], one(obj), "1");
+    }
     if k == "binary" { return binary(f, n); }
     if k == "member" || k == "method" || k == "index" { return access(f, n, false, n); }
     if k == "call" {
@@ -850,6 +875,8 @@ fn lower_function(f: Function) {
 
 fn compile(path: str) -> Module {
     let m = Module(map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
+    let core = parse("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}");
+    for d in core.kids { m.decls[d.value] = d; }
     load_module(m, normalize_path(path), true);
     if !m.bad { validate_signatures(m); }
     if m.bad { return m; }

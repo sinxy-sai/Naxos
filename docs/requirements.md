@@ -150,3 +150,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 泛型结构体与枚举。两套前端检查类型实参、嵌套推断与字段替换，见 tests/test_features.py。
 - 携带数据的枚举。见语法手册与 tests/test_features.py。
 - 模式匹配与解构。见语法手册与 tests/test_features.py。
+- Option、Result 和可恢复读取。见语法手册与 tests/test_features.py。

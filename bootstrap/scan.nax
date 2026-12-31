@@ -145,7 +145,7 @@ fn scan(s: str) -> vec[Tok] {
         }
         if i < n && double_op(slice(s, start, i + 1)) {
             i = i + 1;
-        } else if !contains("+-*/%!=<>(){}[],.:;", c) {
+        } else if !contains("+-*/%!?=<>(){}[],.:;", c) {
             return invalid(s, start, "unexpected character '" + character(s, start) + "'");
         }
         let op = slice(s, start, i);

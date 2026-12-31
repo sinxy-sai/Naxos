@@ -463,6 +463,15 @@ class FunctionEmitter:
                 status = self.runtime("fclose", file)
                 self.guard(inst, b.or_(b.icmp_signed("!=", n, size), b.icmp_signed("!=", status, I32(0))),
                            "file write error")
+            case "read_into":
+                file = self.runtime("nx_open", *self.unpack(x), self.module.string(b"rb"))
+                with b.if_then(b.icmp_unsigned("!=", file, PTR(None))):
+                    result = self.runtime("nx_file_read", file, I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                    ptr, size = self.unpack(result)
+                    with b.if_then(b.icmp_unsigned("<=", size, I64(INPUT_LIMIT))):
+                        self.guard(inst, b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
+                        self.slot_store(y, I64(0))
+                        self.slot_store(b.gep(y, [I64(24)]), self.pair(ptr, size))
             case "read" | "read_file":
                 if op == "read_file":
                     file = self.runtime("nx_open", *self.unpack(x), self.module.string(b"rb"))

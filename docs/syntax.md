@@ -317,3 +317,7 @@ container   = ("vec" | "map"), "[", type, "]" ;
 ### 模式匹配与解构
 
 match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，绑定只在分支内可见。下划线可忽略字段或匹配所有剩余成员。编译器检查穷尽性、重复项、绑定数量和返回路径。
+
+### Option、Result 和可恢复读取
+
+预定义 Option<T> 的 Some(T) 与 None、Result<T,E> 的 Ok(T) 与 Err(E)。后缀 ? 解包成功值，失败时从当前函数直接返回，要求返回同一类且错误类型相同。try_read_file(path) 返回 Result<str,str>，打开、读取失败或超过输入上限时返回 Err("file read error")。read_file 保持原有行为。

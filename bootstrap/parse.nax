@@ -130,7 +130,9 @@ fn prefix(p: Cursor) -> Node {
     }
     while true {
         let op = peek(p);
-        if accept(p, "[") {
+        if accept(p, "?") {
+            e = child(node(op, "try", ""), e);
+        } else if accept(p, "[") {
             e = child(child(node(op, "index", ""), e), expression(p, 1));
             need(p, "]");
         } else if accept(p, ".") {

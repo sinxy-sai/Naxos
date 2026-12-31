@@ -91,3 +91,22 @@ class FeatureTests(unittest.TestCase):
         prefix = "enum E { A, B(int) } fn main(){ match E.A { "
         self.reject(*(prefix + arms + " } }" for arms in (
             "A => {}", "B => {} A => {}", "_ => {} B(i) => {}", "A => {} A => {}")))
+
+    def test_propagation(self):
+        self.compare("""
+            fn size(path:str) -> Result<int,str> {
+                let s = try_read_file(path)?;
+                return Result::<int,str>.Ok(len(s));
+            }
+            fn wrap(value:Option<int>) -> Option<str> {
+                return Option::<str>.Some(text(value?));
+            }
+            fn main(){
+                match size("README.md") { Ok(n) => {print(n > 0);} Err(e) => {print(e);} }
+                match size("not-a-real-path/missing") { Ok(_) => {} Err(e) => {print(e);} }
+                print(wrap(Option::<int>.None).tag);
+                match wrap(Option::<int>.Some(9)) { Some(x) => {print(x);} None => {} }
+            }
+        """, b"true\nfile read error\n1\n9\n")
+        self.reject("fn main(){ let n = Option::<int>.None?; }",
+                    "fn f() -> Result<int,int> { let x = try_read_file(\"x\")?; return Result::<int,int>.Ok(1); } fn main(){}")
