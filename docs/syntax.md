@@ -312,44 +312,65 @@ container   = ("vec" | "map"), "[", type, "]" ;
 
 ### 携带数据的枚举
 
-用 `enum Event<T> { End, Value(T, str) }` 声明。构造时写 Event::<int>.Value(1, "a")。包含数据的枚举通过只读字段 .tag 取得从零开始的编号，不支持直接比较。
+用 `enum Event<T> { End, Value(T, str) }` 声明。构造时写 `Event::<int>.Value(1, "a")`。包含数据的枚举通过只读字段 `.tag` 取得从零开始的编号，不支持直接比较。
 
 ### 模式匹配与解构
 
-match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，绑定只在分支内可见。下划线可忽略字段或匹配所有剩余成员。编译器检查穷尽性、重复项、绑定数量和返回路径。
+`match` 对枚举表达式求值一次。各分支写作 `Value(x, y) => { ... }`，绑定只在分支内可见。下划线可忽略字段或匹配所有剩余成员。编译器检查穷尽性、重复项、绑定数量和返回路径。
 
 ### Option、Result 和可恢复读取
 
-预定义 Option<T> 的 Some(T) 与 None、Result<T,E> 的 Ok(T) 与 Err(E)。后缀 ? 解包成功值，失败时从当前函数直接返回，要求返回同一类且错误类型相同。try_read_file(path) 返回 Result<str,str>，打开、读取失败或超过输入上限时返回 Err("file read error")。read_file 保持原有行为。
+预定义 `Option<T>` 的 `Some(T)` 与 None、`Result<T,E>` 的 `Ok(T)` 与 `Err(E)`。后缀 ? 解包成功值，失败时从当前函数直接返回，要求返回同一类且错误类型相同。`try_read_file(path)` 返回 `Result<str,str>`，打开、读取失败或超过输入上限时返回 `Err("file read error")`。`read_file` 保持原有行为。
+
+以下程序把解包后的整数捕获到闭包中，最终输出 `42`。
+
+```naxos
+fn twice(n: Option<int>) -> Option<int> {
+    let value = n?;
+    let apply = fn(x: int) -> int { return x + value; };
+    return Option::<int>.Some(apply(value));
+}
+
+fn main() {
+    match twice(Option::<int>.Some(21)) {
+        Some(n) => { print(n); }
+        None => { print("empty"); }
+    }
+}
+```
 
 ### 函数值与高阶函数
 
-函数类型写成 fn(int, int) -> int，也可以返回 void。普通函数可作为参数、局部值、容器元素或返回值。通过局部名字调用。泛型函数和外部函数可用普通函数包装。
+函数类型写成 `fn(int, int) -> int`，也可以返回 void。普通函数可作为参数、局部值、容器元素或返回值。通过局部名字调用。泛型函数和外部函数可用普通函数包装。
 
 ### 匿名函数与闭包
 
-形如 fn(x:int) -> int { return x + delta; } 的表达式创建闭包。捕获创建时的绑定值，在闭包内为只读，引用类型仍共享对象。可跨作用域返回，环境由垃圾回收器管理。
+形如 `fn(x:int) -> int { return x + delta; }` 的表达式创建闭包。捕获创建时的绑定值，在闭包内为只读，引用类型仍共享对象。可跨作用域返回，环境由垃圾回收器管理。
 
 ### 结构体方法与接口约束
 
-在 impl Item 内声明 fn size(self:Item) -> int { ... }，调用 item.size()。trait Sized { fn size(self:Self) -> int; } 声明接口。fn count<T:Sized>(x:T) -> int { return x.size(); } 在实例化时按方法签名检查接口并静态分派。当前 impl 用于非泛型结构体。
+在 `impl Item` 内声明 `fn size(self:Item) -> int { ... }`，调用 `item.size()`。`trait Sized { fn size(self:Self) -> int; }` 声明接口。`fn count<T:Sized>(x:T) -> int { return x.size(); }` 在实例化时按方法签名检查接口并静态分派。当前 impl 用于非泛型结构体。
 
 ### 模块别名与可见性
 
-使用 import "lib.nax" as lib; 后可调用 lib::run()。此模式下文件内的函数、结构体、枚举和接口默认私有，公开声明加 pub。别名导入写在引用之前。旧式导入保留扁平名称空间，同一文件不能混用两种方式。
+使用 `import "lib.nax" as lib;` 后可调用 `lib::run()`。此模式下文件内的函数、结构体、枚举和接口默认私有，公开声明加 `pub`。别名导入写在引用之前。旧式导入保留扁平名称空间，同一文件不能混用两种方式。
 
 ### 映射删除和遍历、UTF-8 长度与数值转换
 
-remove(m,key) 返回是否删除。for key in m 按插入顺序遍历，进入循环时固定长度。删除会移动后续条目，避免遍历时删除。rune_count(s) 统计有效 UTF-8 中的码点数，按非续字节计数。to_float(n) 转为双精度，to_int(x) 向零截断，超范围时报错。
+`remove(m,key)` 返回是否删除。`for key in m` 按插入顺序遍历，进入循环时固定长度。删除会移动后续条目，避免遍历时删除。`rune_count(s)` 统计有效 UTF-8 中的码点数，按非续字节计数。`to_float(n)` 转为双精度，`to_int(x)` 向零截断，超范围时报错。
 
 ### 基础标准库与测试框架
 
-导入格式为 import "std/string.nax" as s;。string 提供 trim、split、join、replace、chars，math 提供 min、max、clamp、sqrt、power，convert 提供 parse_int，collections 提供 sort、keys、transform，fs 提供 read_text、write_text 和 append_text，test 提供 equal。naxos test [文件或目录] [--mode vm|jit|aot] 递归查找 *_test.nax。每个无参数且返回 bool 的 test_ 函数独立运行，测试文件不写 main。失败或没有测试时返回非零。自举工具从仓库根目录运行。
+导入格式为 `import "std/string.nax" as s;`。string 提供 trim、split、join、replace、chars，math 提供 min、max、clamp、sqrt、power，convert 提供 parse_int，collections 提供 sort、keys、transform，fs 提供 read_text、write_text 和 append_text，test 提供 equal。`naxos test [文件或目录] [--mode vm|jit|aot]` 递归查找 `*_test.nax`。每个无参数且返回 bool 的 `test_` 函数独立运行，测试文件不写 main。失败或没有测试时返回非零。自举工具从仓库根目录运行。
 
 ### 字节码优化与模块级增量构建
 
--O1 及以上在字节码阶段折叠整数与布尔常量、简化分支并移除不可达指令，-O0 保留原始清单。build --incremental 将目标文件与校验信息保存在产物旁的 .nax-objects 目录中。缓存键覆盖模块的类型化指令、调用签名、工具链与选项，命中时打印 reuse。仅使用可信的本地构建目录。外部库仍禁用缓存。
+`-O1` 及以上在字节码阶段折叠整数与布尔常量、简化分支并移除不可达指令，`-O0` 保留原始清单。`build --incremental` 将目标文件与校验信息保存在产物旁的 `.nax-objects` 目录中。缓存键覆盖模块的类型化指令、调用签名、工具链与选项，命中时打印 `reuse`。仅使用可信的本地构建目录。外部库仍禁用缓存。
 
 ### 自举前端接入完整工具链
 
-check、run、emit、build、test、pkg lock 均接受 --bootstrap COMPILER。仅传入可信的本机编译器。共享驱动处理本地包与锁文件，Naxos 前端生成寄存器指令，两种前端共用 VM、LLVM、调试行表、优化和模块缓存。独立自举链的边界见 bootstrap/README.md。
+check、run、emit、build、test、pkg lock 均接受 `--bootstrap COMPILER`。仅传入可信的本机编译器。共享驱动处理本地包与锁文件，Naxos 前端生成寄存器指令，两种前端共用 VM、LLVM、调试行表、优化和模块缓存。独立自举链的边界见 [自举手册](../bootstrap/README.md)。
+
+### 格式化、交互会话与语言服务器
+
+`fmt PATH` 递归格式化 .nax，保留注释并核对词法单元，`--check` 只检查。repl 用 VM 保存绑定，支持多行函数与块。语句写分号，表达式直接回显，`:reset` 清空会话，`:quit` 退出。会话只接受内存源码，不能导入文件。lsp 使用标准输入输出与 UTF-16 位置，支持全文同步、发布诊断、当前文件顶层符号、定义跳转、悬停、补全和格式化。
