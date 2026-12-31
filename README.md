@@ -101,8 +101,34 @@ Linux x86-64 上安装 Clang 后，执行 `bootstrap/verify.sh build/gen1`，用
 | python -m naxos fmt --check examples | 检查格式，移除 --check 后写入文件 |
 | python -m naxos repl | 交互式运行表达式、声明和语句 |
 | python -m naxos test tests_dir | 发现并运行目录内的 Naxos 测试 |
+| python -m naxos lint app.nax | 检查局部变量和遮蔽 |
+| python -m naxos doc src -o api.md | 从声明和注释生成 API 文档 |
+| python -m naxos emit app.nax --kind ssa | 查看控制流和寄存器活跃信息 |
+| python -m naxos emit app.nax --kind nxb -o app.nxb | 保存可独立加载的 VM 程序 |
+| python -m naxos run app.nxb | 执行受信任的字节码 |
+| python -m naxos dap | 启动 [VS Code 扩展](editors/vscode/README.md)使用的调试适配器 |
 | python -m naxos lsp | 从编辑器以标准输入输出协议启动语言服务器 |
 | python -m naxos run examples/types.nax --bootstrap build/gen1 --mode jit | 使用自举前端和 LLVM JIT |
+
+### 开发版并发示例
+
+保存为 tasks.nax，运行 python -m naxos run tasks.nax。两个任务轮流执行到挂起点，再按输入顺序返回结果。输出为 12 和 6，两行之间有换行。
+
+~~~naxos
+import "std/tasks.nax" as tasks;
+async fn double(n:int)->int {
+    write(n);
+    yield;
+    return n*2;
+}
+fn main(){
+    let (a,b) = tasks::join(double(1),double(2));
+    print("");
+    print(a+b);
+}
+~~~
+
+[语法手册](docs/syntax.md#协程与协作式异步运行时)说明任务挂起、缓存和阻塞调用的边界。计算密集型的独立整数函数可用 fork_join 并行求值。需要文件流、时间、操作系统或 TCP 的程序通过 host 命令构建可选库，并用 --lib 显式加载。
 
 ## 测试与贡献
 

@@ -151,6 +151,7 @@ fn interpolate(p: Cursor, t: Tok) -> Node {
 fn prefix(p: Cursor) -> Node {
     let t = take(p);
     let k = t.kind;
+    if k == "await" { return child(node(t,"method","wait"),prefix(p)); }
     if k == "-" || k == "!" || k == "~" { return child(node(t, "unary", k), prefix(p)); }
     let mut e = node(t, k, t.raw);
     if k == "number" && len(t.raw) > 2 && contains("xXoObB",t.raw[1]) {
@@ -438,6 +439,7 @@ fn declaration(p: Cursor) -> Node {
 }
 
 fn parse_function(p: Cursor, signature: bool) -> Node {
+    let asynchronous = accept(p, "async");
     let external = accept(p, "extern");
     need(p, "fn");
     let name = need(p, "name");
@@ -465,6 +467,14 @@ fn parse_function(p: Cursor, signature: bool) -> Node {
     child(f, params(p, ")"));
     let mut result = "void";
     if accept(p, "->") && !accept(p, "void") { result = parse_type(p); }
+    if asynchronous {
+        if external || signature || result=="void" {
+            parse_error(p,name,"async fn requires a body and a result type");
+            return f;
+        }
+        child(f,node(name,"type","Task["+result+"]"));
+        return child(f,coroutine_body(p,name,result));
+    }
     child(f, node(name, "type", result));
     if external || signature {
         f.tag = "extern";
@@ -473,6 +483,85 @@ fn parse_function(p: Cursor, signature: bool) -> Node {
         child(f, block(p));
     }
     return f;
+}
+
+// A task holds its current continuation. Only user returns are wrapped.
+// Internal pending returns and returns in nested closures are left alone.
+fn wrap_returns(p:Cursor, n:Node, option:str) {
+    if n.tag=="lambda" { return; }
+    if n.tag=="return" {
+        if len(n.kids)==0 { parse_error(p,n.tok,"expected async result"); return; }
+        let base=node(n.tok,"name",option);
+        n.kids[0]=child(child(node(n.tok,"method","Some"),base),n.kids[0]);
+        return;
+    }
+    for item in n.kids { wrap_returns(p,item,option); }
+}
+
+fn pending_result(t:Tok, option:str)->Node {
+    return child(node(t,"member","None"),node(t,"name",option));
+}
+
+fn continuation(t:Tok, option:str, body:Node)->Node {
+    let closure=node(t,"lambda","");
+    child(closure,node(t,"params",""));
+    child(closure,node(t,"type",option));
+    return child(closure,body);
+}
+
+fn install_step(t:Tok, option:str, body:Node)->Node {
+    let field=child(node(t,"member","resume"),node(t,"name","$task"));
+    return child(child(node(t,"assign","="),field),continuation(t,option,body));
+}
+
+fn segment(p:Cursor, option:str)->Node {
+    let t=peek(p);
+    let out=node(t,"block","");
+    let pending=child(node(t,"return",""),pending_result(t,option));
+    while !p.bad && !accept(p,"}") {
+        let mark=peek(p);
+        if accept(p,"yield") {
+            need(p,";");
+            child(out,install_step(mark,option,segment(p,option)));
+            return child(out,pending);
+        }
+        let stmt=statement(p);
+        if p.bad { return out; }
+        if (stmt.tag=="let" || stmt.tag=="mut") && stmt.kids[1].tag=="method" &&
+           stmt.kids[1].tok.kind=="await" {
+            let sub="$sub"+text(p.pos);
+            let ready="$ready"+text(p.pos);
+            let init=child(node(mark,"let",sub),node(mark,"type",""));
+            child(out,child(init,stmt.kids[1].kids[0]));
+            stmt.kids[1]=node(mark,"name",ready);
+            let poll=child(node(mark,"method","poll"),node(mark,"name",sub));
+            let branches=child(node(mark,"match",""),poll);
+            child(branches,child(node(mark,"arm","None"),child(node(mark,"block",""),pending)));
+            let success=child(node(mark,"arm","Some"),node(mark,"binding",ready));
+            let body=child(node(mark,"block",""),stmt);
+            for item in segment(p,option).kids { child(body,item); }
+            child(branches,child(success,body));
+            child(out,install_step(mark,option,child(node(mark,"block",""),branches)));
+            return child(out,pending);
+        }
+        wrap_returns(p,stmt,option);
+        child(out,stmt);
+    }
+    return out;
+}
+
+fn coroutine_body(p:Cursor, t:Tok, result:str)->Node {
+    need(p,"{");
+    let option="Option["+result+"]";
+    let out=node(t,"block","");
+    let empty=pending_result(t,option);
+    let initial=child(node(t,"block",""),child(node(t,"return",""),empty));
+    let make=node(t,"call","Task["+result+"]");
+    child(make,continuation(t,option,initial));
+    child(make,empty);
+    child(out,child(child(node(t,"let","$task"),node(t,"type","")),make));
+    child(out,install_step(t,option,segment(p,option)));
+    return child(out,child(node(t,"return",""),node(t,"name","$task")));
 }
 
 fn parse(s: str) -> Node {

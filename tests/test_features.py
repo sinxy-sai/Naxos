@@ -494,3 +494,34 @@ class FeatureTests(unittest.TestCase):
         """, b"499500\n1999000\n")
         self.reject("fn f(n:int)->int{print(n);return n;} fn main(){fork_join(f,1,2);}",
                     "fn f(n:int)->int{return 1/n;} fn main(){fork_join(f,1,2);}")
+
+    def test_async(self):
+        self.compare("""
+            import "std/tasks.nax" as tasks;
+            async fn twice(x:int)->int {
+                write(x);
+                let y = x+1;
+                yield;
+                write(y);
+                yield;
+                return x*2;
+            }
+            async fn chain(x:int)->int {
+                let y=await twice(x);
+                return y+1;
+            }
+            fn main(){
+                let a=twice(1);
+                let b=twice(3);
+                print("start");
+                let (x,y)=tasks::join(a,b);
+                print(x+y);
+                collect();
+                print(await a);
+                print(await chain(4));
+                let values=tasks::gather([twice(5),twice(7)]);
+                print(values[1]);
+            }
+        """, b"start\n13248\n2\n459\n576814\n")
+        self.reject("fn main(){ yield; }","fn main(){print(await 2);}",
+                    "async fn a(){return;} fn main(){}")

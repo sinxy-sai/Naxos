@@ -152,7 +152,10 @@ fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[
             let name = tokens[i+1].raw;
             if name != "main" && (i == 0 || tokens[i-1].kind != "extern") {
                 names[name] = prefix + name;
-                if i > 0 && tokens[i-1].kind == "pub" { m.exports[path][name] = names[name]; }
+                if (i > 0 && tokens[i-1].kind == "pub") ||
+                   (i > 1 && tokens[i-1].kind == "async" && tokens[i-2].kind == "pub") {
+                    m.exports[path][name] = names[name];
+                }
             }
         }
     }
@@ -195,7 +198,7 @@ fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[
         }
         if t.kind == "pub" {
             let next = tokens[i+1].kind;
-            if !isolated || (next != "fn" && next != "struct" && next != "enum" && next != "trait") {
+            if !isolated || (next != "async" && next != "fn" && next != "struct" && next != "enum" && next != "trait") {
                 problem(m, path, where, "invalid visibility modifier");
             }
             i += 1;
@@ -1357,6 +1360,11 @@ fn compile(path: str) -> Module {
     }
     let core = parse("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}");
     for d in core.kids { m.decls[d.value] = d; }
+    let tasks = parse("struct Task<T> { resume:fn()->Option<T>, cached:Option<T> } impl<T> Task<T> { fn poll(self:Task<T>)->Option<T> { if self.cached.tag == 1 { let step = self.resume; self.cached = step(); } return self.cached; } fn wait(self:Task<T>)->T { let mut v = self.poll(); while v.tag == 1 { v = self.poll(); } match v { Some(x)=>{return x;} None=>{return self.wait();} } } }");
+    for d in tasks.kids {
+        m.decls[d.value] = d;
+        m.paths[d.value] = normalize_path(path);
+    }
     load_module(m, normalize_path(path), true, false);
     if !m.bad { validate_signatures(m); }
     if m.bad { return m; }

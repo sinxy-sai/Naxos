@@ -40,6 +40,8 @@ class Project:
                 continue
             name = tokens[i+1].text
             public = i > 0 and tokens[i-1].kind == "pub"
+            if i >= 2 and tokens[i-1].kind == "async":
+                public = tokens[i-2].kind == "pub"
             if i and tokens[i-1].kind == "extern":
                 continue  # C symbols retain their ABI names in isolated modules.
             if isolated and name != "main":
@@ -76,7 +78,7 @@ class Project:
                 i += 5
                 continue
             if t.kind == "pub":
-                if not isolated or tokens[i+1].kind not in ("fn", "struct", "enum", "trait"):
+                if not isolated or tokens[i+1].kind not in ("async", "fn", "struct", "enum", "trait"):
                     raise Diagnostic(t, "invalid visibility modifier")
                 i += 1
                 continue

@@ -261,3 +261,16 @@ class VMTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_task_suspension_and_cache(self):
+        program = """
+        async fn label<T>(x:T)->T { write(1); yield; write(2); return x; }
+        fn main() {
+            let task=label("ok");
+            print(task.poll().tag);
+            collect();
+            print(await task);
+            print(await task);
+        }
+        """
+        self.assertEqual(interpret(program),(0,b"11\n2ok\nok\n",b""))
