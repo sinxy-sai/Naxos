@@ -122,6 +122,8 @@ fn operation(f: Function, op: Op) -> str {
         let x = reg_name(op.args[0]);
         let y = reg_name(op.args[1]);
         if t == "str" { return "num(equal(" + a + ")" + k + "1)"; }
+        if k == "<<" { return "num((uint64_t)" + x + ".i<<(" + y + ".i&63))"; }
+        if k == ">>" { return "num(" + x + ".i>>(" + y + ".i&63))"; }
         if k == "/" || k == "%" {
             if t == "float" { return "divide_real(" + a + ")"; }
             if k == "%" { return "remainder_int(" + a + ")"; }

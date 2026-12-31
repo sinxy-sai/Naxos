@@ -543,6 +543,9 @@ class Lowerer:
             if t.kind == "-" and isinstance(expr.operand, ast.Literal) and type(expr.operand.value) is int and expr.operand.value == 2**63:
                 return self.value(t, "const", "int", data=-(2**63))
             arg = self.expression(expr.operand)
+            if t.kind == "~":
+                self.expect_type(t, arg, "int")
+                return self.value(t, "^", "int", arg, self.value(t, "const", "int", data=-1))
             if t.kind == "-" and self.types[arg] == "float":
                 return self.value(t, "neg", "float", arg)
             typ, op = ("int", "neg") if t.kind == "-" else ("bool", "not")
@@ -578,7 +581,7 @@ class Lowerer:
         if op == "+" and self.types[left] == "str":
             self.expect_type(t, right, "str")
             return self.value(t, "concat", "str", left, right)
-        number = "float" if self.types[left] == "float" and op != "%" else "int"
+        number = "float" if self.types[left] == "float" and op not in ("%", "&", "|", "^", "<<", ">>") else "int"
         self.expect_type(t, left, number)
         self.expect_type(t, right, number)
         typ = "bool" if op in ("<", "<=", ">", ">=") else number

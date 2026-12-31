@@ -134,6 +134,16 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = -a if isinstance(a, float) else signed(-a)
                 case "not":
                     result = not a
+                case "&":
+                    result = a & b
+                case "|":
+                    result = a | b
+                case "^":
+                    result = a ^ b
+                case "<<":
+                    result = signed(a << (b & 63))
+                case ">>":
+                    result = a >> (b & 63)
                 case "+":
                     result = a + b if isinstance(a, float) else signed(a + b)
                 case "-":

@@ -38,8 +38,9 @@ fn accept(p: Cursor, kind: str) -> bool {
 
 fn need(p: Cursor, kind: str) -> Tok {
     let t = peek(p);
-    if kind == ">" && t.kind == ">=" {
-        p.tokens[p.pos] = Tok(t.start+1, "=", "=", t.line, t.column+1);
+    if kind == ">" && (t.kind == ">=" || t.kind == ">>") {
+        let last = slice(t.raw,1,2);
+        p.tokens[p.pos] = Tok(t.start+1, last, last, t.line, t.column+1);
         return Tok(t.start, ">", ">", t.line, t.column);
     }
     if !accept(p, kind) {
@@ -117,17 +118,35 @@ fn precedence(op: str) -> int {
     if op == "&&" { return 2; }
     if op == "==" || op == "!=" { return 3; }
     if op == "<" || op == "<=" || op == ">" || op == ">=" { return 4; }
-    if op == "+" || op == "-" { return 5; }
-    if op == "*" || op == "/" || op == "%" { return 6; }
+    if op == "|" { return 5; }
+    if op == "^" { return 6; }
+    if op == "&" { return 7; }
+    if op == "<<" || op == ">>" { return 8; }
+    if op == "+" || op == "-" { return 9; }
+    if op == "*" || op == "/" || op == "%" { return 10; }
     return 0;
 }
 
 fn prefix(p: Cursor) -> Node {
     let t = take(p);
     let k = t.kind;
-    if k == "-" || k == "!" { return child(node(t, "unary", k), prefix(p)); }
+    if k == "-" || k == "!" || k == "~" { return child(node(t, "unary", k), prefix(p)); }
     let mut e = node(t, k, t.raw);
-    if k == "[" {
+    if k == "number" && len(t.raw) > 2 && contains("xXoObB",t.raw[1]) {
+        let mut radix = 2;
+        if contains("xX",t.raw[1]) { radix = 16; }
+        if contains("oO",t.raw[1]) { radix = 8; }
+        let mut acc = 0;
+        for i in 2..len(t.raw) {
+            let mut v = t.raw[i]-48;
+            if v >= 49 { v -= 39; } else if v >= 17 { v -= 7; }
+            if acc > (9223372036854775807-v)/radix {
+                parse_error(p,t,"integer literal out of range");
+            }
+            acc = acc*radix+v;
+        }
+        e.value = text(acc);
+    } else if k == "[" {
         e.tag = "vector";
         child(e, expression(p,1));
         while accept(p,",") { child(e, expression(p,1)); }
@@ -438,6 +457,11 @@ fn constant_int(p: Cursor, e: Node) -> int {
     if e.tag == "binary" {
         let x = constant_int(p, e.kids[0]);
         let y = constant_int(p, e.kids[1]);
+        if e.value == "&" { return x & y; }
+        if e.value == "|" { return x | y; }
+        if e.value == "^" { return x ^ y; }
+        if e.value == "<<" { return x << y; }
+        if e.value == ">>" { return x >> y; }
         if e.value == "+" { return x+y; }
         if e.value == "-" { return x-y; }
         if e.value == "*" { return x*y; }

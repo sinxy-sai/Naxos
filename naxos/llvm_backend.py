@@ -362,6 +362,10 @@ class FunctionEmitter:
                 return b.neg(x)
             case "not":
                 return b.not_(x)
+            case "&" | "|" | "^":
+                return {"&": b.and_, "|": b.or_, "^": b.xor}[op](x, y)
+            case "<<" | ">>":
+                return (b.shl if op == "<<" else b.ashr)(x, b.and_(y, I64(63)))
             case "+":
                 return b.add(x, y)
             case "-":
