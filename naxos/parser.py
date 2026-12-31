@@ -258,15 +258,19 @@ class Parser:
             self.expect("{")
             arms = []
             while not self.accept("}"):
-                label = self.expect("name")
+                label = self.token
+                literal = self.prefix() if label.kind in ("number", "string", "true", "false") else None
+                if not literal:
+                    self.expect("name")
                 names = []
                 if self.accept("("):
                     names.append(self.expect("name"))
                     while self.accept(","):
                         names.append(self.expect("name"))
                     self.expect(")")
+                guard = self.expression() if self.accept("if") else None
                 self.expect("=>")
-                arms.append(ast.Arm(label, names, self.block()))
+                arms.append(ast.Arm(label, names, self.block(), guard, literal))
                 self.accept(",")
             return ast.Match(token, subject, arms)
         if self.accept("if"):
@@ -405,7 +409,17 @@ class Parser:
             expr = ast.Literal(token, string_value(token))
         else:
             raise Diagnostic(token, "expected an expression")
-        while self.token.kind in ("[", ".", "?"):
+        while self.token.kind in ("[", ".", "?", "("):
+            if self.token.kind == "(":
+                op = self.take()
+                args = []
+                if self.token.kind != ")":
+                    args.append(self.expression())
+                    while self.accept(","):
+                        args.append(self.expression())
+                self.expect(")")
+                expr = ast.Call(op, args, callee=expr)
+                continue
             if self.token.kind == "?":
                 expr = ast.Try(self.take(), expr)
                 continue

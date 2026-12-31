@@ -38,6 +38,7 @@ class Call(Node):
     args: list[Expr]
     element: str | None = None
     receiver: Expr | None = None
+    callee: Expr | None = None
 
 
 @dataclass
@@ -127,6 +128,8 @@ class Return(Node):
 class Arm(Node):
     names: list[Token]
     body: list[Stmt]
+    guard: Expr | None = None
+    literal: Expr | None = None
 
 
 @dataclass

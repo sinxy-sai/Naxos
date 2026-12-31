@@ -597,7 +597,13 @@ fn call(f: Function, n: Node) -> int {
     }
     if m.bad { return -1; }
     let mut name = resolve_type(f, n.value);
-    let local = local_reg(f, n.value);
+    let mut local = local_reg(f, n.value);
+    if n.tag == "invoke" {
+        local = args[0];
+        if !starts(typ(f,local),"fn[") { return reject(f,n,"expected a function value"); }
+        for k in 1..len(args) { args[k-1] = args[k]; }
+        pop(args);
+    }
     if local >= 0 && starts(typ(f, local), "fn[") {
         let types = arguments_of(typ(f, local));
         let values = one(local);
@@ -976,7 +982,7 @@ fn value(f: Function, n: Node) -> int {
         if r < 0 { return reject(f, n, "void method has no value"); }
         return r;
     }
-    if k == "call" {
+    if k == "call" || k == "invoke" {
         let r = call(f, n);
         if r < 0 { return reject(f, n, "void function has no value"); }
         return r;
@@ -1012,14 +1018,18 @@ fn lower_match(f: Function, n: Node) -> bool {
     let obj = value(f, n.kids[0]);
     let t = typ(f, obj);
     let decls = f.mod.decls;
-    if !has(decls, head(t)) || decls[head(t)].tag != "enum" {
-        reject(f, n, "expected an enum");
-        return false;
+    let scalar = t == "int" || t == "str" || t == "bool";
+    let mut d = n;
+    if !scalar {
+        if !has(decls, head(t)) || decls[head(t)].tag != "enum" {
+            reject(f, n, "expected an enum or scalar");
+            return false;
+        }
+        d = decls[head(t)];
     }
-    let d = decls[head(t)];
     let actual = bindings_for(d, t);
     let mut tag = obj;
-    if boxed(d) { tag = produce(f, n, "getfield", "int", one(obj), "0"); }
+    if !scalar && boxed(d) { tag = produce(f, n, "getfield", "int", one(obj), "0"); }
     let seen = map[bool]();
     let exits = vec[Op]();
     let mut left = len(d.kids);
@@ -1027,19 +1037,27 @@ fn lower_match(f: Function, n: Node) -> bool {
     for i in 1..len(n.kids) {
         let arm = n.kids[i];
         let mut fields = vec[Node]();
-        let mut skip = len(f.ops);
+        let mut skip = -1;
+        let guarded = arm.tag == "guarded";
         if left == 0 || has(seen, arm.value) {
             reject(f, arm, "unreachable match arm");
             return false;
         }
-        if arm.value == "_" { left = 0; }
-        else {
+        if arm.value == "_" { if !guarded { left = 0; } }
+        else if scalar {
+            if arm.tok.kind == "name" { reject(f,arm,"expected literal"); return false; }
+            if !guarded { seen[arm.value] = true; }
+            let literal = value(f, node(arm.tok, arm.tok.kind, arm.value));
+            require(f, arm, literal, t);
+            let ok = produce(f,arm,"==","bool",two(obj,literal),"");
+            skip = len(f.ops);
+            emit(f,arm,"br_false",-1,one(ok),"");
+        } else {
             let mut j = 0;
             while j < len(d.kids) && d.kids[j].value != arm.value { j += 1; }
             if j == len(d.kids) { reject(f, arm, "unknown variant"); return false; }
             fields = d.kids[j].kids;
-            seen[arm.value] = true;
-            left -= 1;
+            if !guarded { seen[arm.value] = true; left -= 1; }
             if left > 0 {
                 let num = produce(f, arm, "const", typ(f, tag), vec[int](), text(j));
                 let ok = produce(f, arm, "==", "bool", two(tag, num), "");
@@ -1047,7 +1065,9 @@ fn lower_match(f: Function, n: Node) -> bool {
                 emit(f, arm, "br_false", -1, one(ok), "");
             }
         }
-        if len(fields) + 1 != len(arm.kids) {
+        let mut body = len(fields);
+        if guarded { body += 1; }
+        if body + 1 != len(arm.kids) {
             reject(f, arm, "wrong number of bindings");
             return false;
         }
@@ -1059,11 +1079,19 @@ fn lower_match(f: Function, n: Node) -> bool {
                 emit(f, name, "getfield", dst, one(obj), text(j + 1));
             }
         }
-        if lower_block(f, arm.kids[len(fields)], base) {
+        let mut guard = -1;
+        if guarded {
+            let cond = value(f,arm.kids[body-1]);
+            require(f, arm, cond, "bool");
+            guard = len(f.ops);
+            emit(f,arm,"br_false",-1,one(cond),"");
+        }
+        if lower_block(f, arm.kids[body], base) {
             live = true;
             if left > 0 { push(exits, emit(f, arm, "jump", -1, vec[int](), "")); }
         }
-        if left > 0 { f.ops[skip].data = text(len(f.ops)); }
+        if skip >= 0 { f.ops[skip].data = text(len(f.ops)); }
+        if guard >= 0 { f.ops[guard].data = text(len(f.ops)); }
     }
     if left > 0 { reject(f, n, "non-exhaustive match"); }
     for op in exits { op.data = text(len(f.ops)); }
@@ -1112,7 +1140,7 @@ fn lower_statement(f: Function, n: Node, base: int) -> bool {
             access(f, target, true, n);
         }
     } else if k == "expr" {
-        if items[0].tag == "call" { call(f, items[0]); }
+        if items[0].tag == "call" || items[0].tag == "invoke" { call(f, items[0]); }
         else if items[0].tag == "method" { access(f, items[0], false, n); }
         else { value(f, items[0]); }
     } else if k == "return" {
