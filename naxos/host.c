@@ -8,12 +8,18 @@
 #include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <direct.h>
 #define getcwd _getcwd
 #define API __declspec(dllexport)
 #else
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netdb.h>
 #define API
 #endif
 
@@ -181,4 +187,131 @@ API int32_t ffi_nx_rename(const unsigned char *s, int64_t n, const unsigned char
     free(from);
     free(to);
     return ok;
+}
+
+#ifdef _WIN32
+typedef SOCKET Socket;
+#define BAD INVALID_SOCKET
+#define drop closesocket
+#define INTERRUPTED (WSAGetLastError()==WSAEINTR)
+static int network(void) {
+    static _Thread_local int ready;
+    WSADATA data;
+    if (!ready) ready = WSAStartup(MAKEWORD(2,2), &data)==0;
+    return ready;
+}
+#else
+typedef int Socket;
+#define BAD (-1)
+#define drop close
+#define INTERRUPTED (errno==EINTR)
+static int network(void) { return 1; }
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+typedef struct { int64_t id; Socket fd; } Endpoint;
+static _Thread_local Endpoint endpoints[SLOTS];
+static _Thread_local int64_t next_socket = SLOTS;
+static Socket endpoint(int64_t id) {
+    if (id<SLOTS) return BAD;
+    Endpoint entry = endpoints[id%SLOTS];
+    return entry.id==id ? entry.fd : BAD;
+}
+static int64_t keep_socket(Socket fd) {
+    if (fd==BAD) return -1;
+    for (int i=0; i<SLOTS; ++i) {
+        int64_t id = next_socket++;
+        if (!endpoints[id%SLOTS].id) {
+            endpoints[id%SLOTS] = (Endpoint){id,fd};
+            return id;
+        }
+    }
+    drop(fd);
+    return -1;
+}
+API int32_t ffi_nx_shutdown(int64_t id) {
+    Socket fd=endpoint(id);
+    if (fd==BAD) return 0;
+    endpoints[id%SLOTS].id=0;
+    return drop(fd)==0;
+}
+API int64_t ffi_nx_listen(int64_t port) {
+    if (port<0 || port>65535 || !network()) return -1;
+    Socket fd=socket(AF_INET,SOCK_STREAM,0);
+    if (fd==BAD) return -1;
+    struct sockaddr_in addr={0};
+    addr.sin_family=AF_INET;
+    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    addr.sin_port=htons((uint16_t)port);
+    if (bind(fd,(struct sockaddr *)&addr,sizeof(addr)) || listen(fd,16)) {
+        drop(fd);
+        return -1;
+    }
+    return keep_socket(fd);
+}
+API int64_t ffi_nx_port(int64_t id) {
+    Socket fd=endpoint(id);
+    struct sockaddr_in addr;
+    socklen_t len=sizeof(addr);
+    if (fd==BAD || getsockname(fd,(struct sockaddr *)&addr,&len)) return -1;
+    return ntohs(addr.sin_port);
+}
+API int64_t ffi_nx_accept(int64_t id) {
+    Socket fd=endpoint(id);
+    return fd==BAD ? -1 : keep_socket(accept(fd,NULL,NULL));
+}
+API int64_t ffi_nx_connect(const unsigned char *host, int64_t n, int64_t port) {
+    if (port<1 || port>65535 || !network()) return -1;
+    char service[8];
+    snprintf(service,sizeof(service),"%d",(int)port);
+    char *name=copy_text(host,n);
+    if (!name) return -1;
+    struct addrinfo hints={0}, *list=NULL;
+    hints.ai_socktype=SOCK_STREAM;
+    int rc=getaddrinfo(name,service,&hints,&list);
+    free(name);
+    if (rc) return -1;
+    Socket fd=BAD;
+    for (struct addrinfo *a=list; a; a=a->ai_next) {
+        fd=socket(a->ai_family,a->ai_socktype,a->ai_protocol);
+        if (fd==BAD) continue;
+        if (!connect(fd,a->ai_addr,a->ai_addrlen)) break;
+        drop(fd);
+        fd=BAD;
+    }
+    freeaddrinfo(list);
+    return keep_socket(fd);
+}
+API int32_t ffi_nx_timeout(int64_t id, int64_t ms) {
+    Socket fd=endpoint(id);
+    if (fd==BAD || ms<1 || ms>2147483647) return 0;
+#ifdef _WIN32
+    DWORD t=(DWORD)ms;
+#else
+    struct timeval t={ms/1000, (ms%1000)*1000};
+#endif
+    return !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,(const char *)&t,sizeof(t)) &&
+           !setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,(const char *)&t,sizeof(t));
+}
+API int64_t ffi_nx_receive(int64_t id, int64_t max) {
+    Socket fd=endpoint(id);
+    if (fd==BAD || max<=0 || max>LIMIT) return -1;
+    int n;
+    do { n=recv(fd,(char *)buffer,(int)max,0); }
+    while (n<0 && INTERRUPTED);
+    return publish(n);
+}
+API int32_t ffi_nx_send(int64_t id, const unsigned char *s, int64_t size) {
+    Socket fd=endpoint(id);
+    if (fd==BAD) return 0;
+    while (size>0) {
+        int n=send(fd,(const char *)s,(int)(size>LIMIT ? LIMIT : size),MSG_NOSIGNAL);
+        if (n<0 && INTERRUPTED) continue;
+        if (n<=0) return 0;
+        s+=n;
+        size-=n;
+    }
+    return 1;
 }

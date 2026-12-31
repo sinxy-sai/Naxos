@@ -131,7 +131,8 @@ def dispatch(args) -> int:
             # Link MinGW TLS support into the library so ctypes needs no sidecars.
             flags = ["-static", "-static-libgcc"] if os.name == "nt" else []
             return subprocess.call([linker(), "-std=c11", "-shared", *flags, "-O2", "-fPIC",
-                                    str(src), "-o", str(args.output)])
+                                    str(src), "-o", str(args.output),
+                                    *(["-lws2_32"] if os.name == "nt" else [])])
     if args.command in ("lint", "doc"):
         from .inspection import inspect_files
         return inspect_files(args)

@@ -1,0 +1,50 @@
+import "std/host.nax" as host;
+
+extern fn ffi_nx_shutdown(id:int)->bool;
+extern fn ffi_nx_connect(name:str, port:int)->int;
+extern fn ffi_nx_listen(port:int)->int;
+extern fn ffi_nx_port(id:int)->int;
+extern fn ffi_nx_accept(id:int)->int;
+extern fn ffi_nx_timeout(id:int, ms:int)->bool;
+extern fn ffi_nx_receive(id:int, limit:int)->int;
+extern fn ffi_nx_send(id:int, data:str)->bool;
+
+pub struct TcpStream { id:int }
+pub struct Listener { id:int }
+
+fn wrap(fd:int)->Option<TcpStream> {
+    if fd<0 { return Option::<TcpStream>.None; }
+    return Option::<TcpStream>.Some(TcpStream(fd));
+}
+pub fn connect(name:str, port:int)->Option<TcpStream> {
+    return wrap(ffi_nx_connect(name,port));
+}
+pub fn listen_local(port:int)->Option<Listener> {
+    let fd = ffi_nx_listen(port);
+    if fd<0 { return Option::<Listener>.None; }
+    return Option::<Listener>.Some(Listener(fd));
+}
+
+impl Listener {
+    fn accept(self:Listener)->Option<TcpStream> { return wrap(ffi_nx_accept(self.id)); }
+    fn port(self:Listener)->int { return ffi_nx_port(self.id); }
+    fn close(self:Listener)->bool { return ffi_nx_shutdown(self.id); }
+}
+impl TcpStream {
+    fn receive(self:TcpStream, limit:int)->Option<str> {
+        return host::take(ffi_nx_receive(self.id,limit));
+    }
+    fn read_exact(self:TcpStream, count:int)->Option<str> {
+        if count<0 || count>65536 { return Option::<str>.None; }
+        let mut s = "";
+        while len(s)<count {
+            let part = self.receive(count-len(s))?;
+            if len(part)==0 { return Option::<str>.None; }
+            s+=part;
+        }
+        return Option::<str>.Some(s);
+    }
+    fn timeout_ms(self:TcpStream, ms:int)->bool { return ffi_nx_timeout(self.id,ms); }
+    fn send(self:TcpStream, data:str)->bool { return ffi_nx_send(self.id,data); }
+    fn close(self:TcpStream)->bool { return ffi_nx_shutdown(self.id); }
+}
