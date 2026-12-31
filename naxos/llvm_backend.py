@@ -34,6 +34,7 @@ class Module:
         self.program = program
         self.ir = ir.Module(name="Naxos")
         self.ir.triple = triple
+        self.windows = llvm.get_triple_parts(triple).OS == "windows"
         self.ir.data_layout = layout
         self.debug = debug
         if debug:
@@ -127,7 +128,7 @@ class Module:
             adapter = self.declare("nx_os_" + name, I64, I32, PTR, I64)
             b = ir.IRBuilder(adapter.append_basic_block("entry"))
             fd, ptr, count = adapter.args
-            if WINDOWS:
+            if self.windows:
                 func = self.declare("_" + name, I32, I32, PTR, I32)
                 n = b.call(func, [fd, ptr, b.trunc(count, I32)])
                 b.ret(b.sext(n, I64))
@@ -140,7 +141,7 @@ class Module:
         b = ir.IRBuilder(main.append_basic_block("entry"))
         b.store(b.sub(b.zext(main.args[0], I64), I64(1)), self.argc)
         b.store(b.gep(main.args[1], [I64(1)]), self.argv)
-        if WINDOWS:
+        if self.windows:
             # Keep redirected UTF-8 bytes and newlines identical to the VM.
             mode = self.declare("_setmode", I32, I32, I32)
             original = [b.call(mode, [I32(i), I32(0x8000)]) for i in range(3)]
@@ -148,7 +149,7 @@ class Module:
         value = b.call(self.functions["main"], [I32(1), PTR(None)])
         status = I32(0) if value.type == VOID else b.and_(b.trunc(value, I32), I32(255))
         b.call(self.ir.globals["nx_release"], [])
-        if WINDOWS:
+        if self.windows:
             for fd, old in enumerate(original):
                 b.call(mode, [I32(fd), old])
         b.ret(b.select(b.load(self.failed), I32(RUNTIME_ERROR), status))
@@ -621,7 +622,7 @@ class FunctionEmitter:
                 if typ in INTEGERS:
                     self.output(inst, *self.decimal(self.scratch, x, typ == "u64"))
                 elif typ in REALS:
-                    name = "_snprintf" if WINDOWS else "snprintf"
+                    name = "_snprintf" if self.module.windows else "snprintf"
                     if name not in self.module.ir.globals:
                         fmt = ir.FunctionType(I32, [PTR, I64, PTR], var_arg=True)
                         ir.Function(self.module.ir, fmt, name)

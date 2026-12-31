@@ -2,9 +2,22 @@
 
 以下命令在仓库根目录执行。独立自举链验证平台为 Linux x86-64，需要支持不透明指针的 Clang（本地验证使用 Zig 0.14.1 附带的 Clang）、C11 编译环境、系统链接驱动和 POSIX shell。若工具名不同，可将 `CLANG` 和 `CC` 分别指向驱动程序的可执行路径。
 
-## 从第一代开始
+## 无 Python 的独立构建
 
-仅生成第一代需要 Python、llvmlite 和本机链接驱动。
+在仓库根目录执行以下命令。需要 POSIX shell、C11 编译器、Clang 和系统链接器。
+
+    mkdir -p build
+    sh bootstrap/standalone.sh build/naxc
+    build/naxc check examples/hello.nax
+    sh bootstrap/build.sh build/naxc examples/hello.nax build/hello
+
+stage0.c 是用自举编译器对 bootstrap/compiler.nax 生成的 C 种子。构建脚本用种子重编译当前源码，再用新编译器编译一次，比较两代的 LLVM IR。更新种子时先完成固定点验证，再用 build/naxc c bootstrap/compiler.nax 生成新副本。种子只需能编译当前编译器源码。
+
+可用 sh bootstrap/cross.sh build/naxc examples/hello.nax aarch64-unknown-linux-gnu /path/to/sysroot build/hello-arm 链接目标程序。Clang 需要配套的目标链接器和系统头文件。只生成目标文件可用 python -m naxos emit examples/hello.nax --kind obj --target aarch64-unknown-linux-gnu -o build/hello.o。
+
+## 通过 Python 构建第一代
+
+这个入口生成第一代需要 Python、llvmlite 和本机链接驱动。
 
 ```sh
 python -m naxos build bootstrap/compiler.nax -O1 -o build/gen1

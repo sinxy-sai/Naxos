@@ -23,12 +23,18 @@ def linker() -> str:
 
 
 class NativeCode:
-    def __init__(self, program: Program, opt: int = 2, debug=False, unit=None):
+    def __init__(self, program: Program, opt: int = 2, debug=False, unit=None, target_triple=None):
         if ctypes.sizeof(ctypes.c_void_p) != 8:
             raise RuntimeError("the native runtime requires a 64-bit host")
         llvm.initialize_native_target()
         llvm.initialize_native_asmprinter()
-        triple = llvm.get_process_triple()
+        triple = target_triple or llvm.get_process_triple()
+        if target_triple:
+            llvm.initialize_all_targets()
+            llvm.initialize_all_asmprinters()
+            parts = llvm.get_triple_parts(triple)
+            if parts.Arch not in ("x86_64", "aarch64") or parts.OS != "linux":
+                raise ValueError("cross emission requires x86_64 or aarch64 Linux")
         target = llvm.Target.from_triple(triple)
         self.machine = target.create_target_machine(opt=opt, reloc="pic", codemodel="small")
         self.module = Module(program, triple, str(self.machine.target_data), debug, unit).linked()

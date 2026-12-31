@@ -154,3 +154,19 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn(b"Generation 2 and 3 LLVM IR match", result.stdout)
         for path in (ROOT / "examples").glob("*.nax"):
             self.assertIn(run_vm(compile_source(path.read_text("utf-8")))[1], result.stdout)
+
+    @unittest.skipUnless(HOST_SUPPORTED, "requires Linux x86-64 with Clang")
+    def test_no_python(self):
+        tool = self.tmp / "standalone"
+        subprocess.run(["sh", "bootstrap/standalone.sh", tool], cwd=ROOT, check=True, timeout=180)
+        subprocess.run([tool, "check", "examples/types.nax"], cwd=ROOT, check=True, timeout=30)
+
+    def test_cross_object(self):
+        from tests.test_backends import invoke
+        obj = self.tmp / "arm64.o"
+        code, _, err = invoke("emit", ROOT/"examples/hello.nax", "--kind", "obj",
+                              "--target", "aarch64-unknown-linux-gnu", "-o", obj)
+        self.assertEqual(code, 0, err)
+        data = obj.read_bytes()
+        self.assertEqual(data[:4], b"\x7fELF")
+        self.assertEqual(int.from_bytes(data[18:20], "little"), 183)

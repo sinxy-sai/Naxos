@@ -51,6 +51,7 @@ def arguments() -> argparse.ArgumentParser:
     build = commands.add_parser("build", help="link a native executable (AOT)")
     build.add_argument("--incremental", action="store_true", help="reuse unchanged executable")
     emit = commands.add_parser("emit", help="inspect bytecode or LLVM output")
+    emit.add_argument("--target", help="64-bit Linux LLVM target triple")
     emit.add_argument("--kind", choices=("bytecode", "nxb", "ssa", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit, lock, test):
         cmd.add_argument("--bootstrap", type=Path, metavar="COMPILER",
@@ -71,14 +72,14 @@ def arguments() -> argparse.ArgumentParser:
     return parser
 
 
-def native(program, opt, debug=False):
+def native(program, opt, debug=False, target=None):
     try:
         from .native import NativeCode
     except ImportError as exc:
         raise RuntimeError(
             f'cannot load llvmlite ({exc}). Run python -m pip install "llvmlite>=0.47,<0.48"'
         ) from exc
-    return NativeCode(program, opt, debug)
+    return NativeCode(program, opt, debug, target_triple=target)
 
 
 def run_tests(path, mode, compiler=None):
@@ -241,11 +242,13 @@ def dispatch(args) -> int:
         return 0
     if args.kind in ("obj", "nxb") and output is None:
         raise ValueError(f"emit --kind {args.kind} requires -o FILE")
+    if args.target and args.kind not in ("llvm", "asm", "obj"):
+        raise ValueError("--target requires LLVM, assembly or object emission")
     from . import ssa, image
     data = (image.dumps(program) if args.kind == "nxb"
             else ssa.listing(program).encode() if args.kind == "ssa"
             else program.listing(args.debug).encode() if args.kind == "bytecode"
-            else native(program, args.O, args.debug).emit(args.kind))
+            else native(program, args.O, args.debug, args.target).emit(args.kind))
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)

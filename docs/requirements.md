@@ -180,3 +180,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 三级优化。见语法手册与 tests/test_features.py。
 - GC 活跃根与资源配置。见语法手册与 tests/test_features.py。
 - 独立字节码 NXB v1。见语法手册与 tests/test_features.py。
+- 独立自举与跨目标生成。见语法手册与 tests/test_features.py。
