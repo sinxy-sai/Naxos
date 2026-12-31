@@ -426,3 +426,7 @@ math 增加 gcd、取整与均值，string 支持查找、前后缀和 ASCII 大
 ### 系统库、时间、路径和随机数
 
 std/time.nax 提供 Unix 毫秒、单调时钟与休眠，std/os.nax 读取环境、参数和工作目录。使用系统库前执行 naxos host -o host.so，run 或 build 时显式传 --lib ./host.so（Windows 使用 host.dll）。需要 C11 编译器。std/path.nax 使用 / 做词法路径解析，std/random.nax 生成可重复的模拟数据，两者无需系统库。
+
+### JSON
+
+std/json.nax 的 parse 和 stringify_json 返回 Option。Value 覆盖六种 JSON 值，Number 保留原始数字文本。支持 Unicode 转义与代理对，拒绝非法 UTF-8、重复键、非法数字和超过 96 层的嵌套。

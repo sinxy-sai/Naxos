@@ -462,3 +462,18 @@ class FeatureTests(unittest.TestCase):
                 match fs::try_write("","abc") { Err(e)=>{print(e);} _=>{} }
             }
         """, "6\n-2\nA中B\n-ff\n5\ntrue\nfile write error\n".encode())
+
+    def test_json(self):
+        self.compare(r"""
+            import "std/json.nax" as j;
+            fn main(){
+                let s = "{\"key\":[true,null,-1.0e2,\"\\ud83d\\ude00\"]}";
+                match j::parse(s) {
+                    Some(x)=>{ match j::stringify_json(x) { Some(y)=>{print(y);} _=>{} } }
+                    None=>{}
+                }
+                for bad in ["01","[1,]","\"\\ud800\"","true false","{\"x\":1,\"x\":2}"] {
+                    match j::parse(bad) { Some(v)=>{print(1);} None=>{write(0);} }
+                }
+            }
+        """, '{"key":[true,null,-1.0e2,"😀"]}\n00000'.encode())
