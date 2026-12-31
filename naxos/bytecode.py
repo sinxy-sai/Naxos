@@ -44,12 +44,26 @@ class Function:
     token: Token
 
 
+@dataclass(frozen=True)
+class Limits:
+    heap: int = HEAP_LIMIT
+    input: int = INPUT_LIMIT
+    depth: int = MAX_DEPTH
+
+    def __post_init__(self):
+        if (not 0 < self.heap < 2**62 or not 0 < self.input < 2**31
+                or not 0 < self.depth < 2**31):
+            raise ValueError("invalid runtime limits")
+
+
 @dataclass
 class Program:
     path: str
     functions: dict[str, Function]
     enums: set[str]
     externals: dict[str, tuple[list[str], str]]
+
+    limits: Limits = Limits()
 
     def listing(self, debug=False) -> str:
         lines = []

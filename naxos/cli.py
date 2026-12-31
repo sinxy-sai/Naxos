@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from . import __version__
 from .compiler import compile_project
+from .bytecode import Limits
 from .project import Project
 from . import packages, incremental, ffi, optimizer, bootstrap
 from .lexer import Diagnostic
@@ -60,6 +61,9 @@ def arguments() -> argparse.ArgumentParser:
     for cmd in (run, build):
         cmd.add_argument("--lib", type=Path, help="trusted shared library for extern functions")
     for cmd in (run, build, emit):
+        cmd.add_argument("--heap-limit", type=int, default=Limits.heap, help="logical heap bytes")
+        cmd.add_argument("--input-limit", type=int, default=Limits.input, help="bytes per read")
+        cmd.add_argument("--max-depth", type=int, default=Limits.depth, help="call frames")
         cmd.add_argument("-O", type=int, choices=range(4), default=2, help="LLVM optimization level (default 2)")
     for cmd in (build, emit):
         cmd.add_argument("-g", "--debug", action="store_true", help="include source locations")
@@ -174,6 +178,8 @@ def dispatch(args) -> int:
     if args.command == "check":
         print(f"{path}: OK")
         return 0
+    if hasattr(args, "heap_limit"):
+        program.limits = Limits(args.heap_limit, args.input_limit, args.max_depth)
     if args.O:
         program = optimizer.optimize(program, args.O)
     if args.command in ("run", "build") and program.externals and not args.lib:
@@ -207,7 +213,7 @@ def dispatch(args) -> int:
     if args.command == "build":
         key = None
         if args.incremental and not args.lib:
-            key = incremental.fingerprint(project.sources, args.O, args.debug)
+            key = incremental.fingerprint(project.sources, args.O, args.debug) + repr(program.limits)
             if args.bootstrap:
                 from hashlib import sha256
                 key += sha256(args.bootstrap.read_bytes()).hexdigest()

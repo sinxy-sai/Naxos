@@ -53,3 +53,25 @@ class IRTests(unittest.TestCase):
         loop = out.functions["total"].code
         header = next(i.data for i in loop if i.op=="jump")
         self.assertLess(next(pc for pc,i in enumerate(loop) if i.op=="*"), header)
+
+    def test_limits(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from tests.test_backends import invoke, MODES
+        with TemporaryDirectory() as folder:
+            src = Path(folder)/"limits.nax"
+            src.write_text("""
+                fn use()->int { let b=ints(10); return len(b); }
+                fn main(){
+                    let a=ints(10);
+                    print(len(a));
+                    print(use());
+                }
+            """)
+            for mode in MODES:
+                cmd = ("run",src,"--mode",mode)
+                self.assertEqual(invoke(*cmd,"--heap-limit","96"), (0,b"10\n10\n",b""))
+                self.assertIn(b"heap limit", invoke(*cmd,"--heap-limit","80")[2])
+                self.assertIn(b"call depth", invoke(*cmd,"--max-depth","1")[2])
+            src.write_text("fn main(){print(read());}")
+            self.assertIn(b"input limit", invoke("run",src,"--input-limit","2",data=b"123")[2])

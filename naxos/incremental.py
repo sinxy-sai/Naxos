@@ -52,7 +52,7 @@ def build(program, output, opt, debug):
         for name in sorted(callees):
             fn = program.functions[name]
             imports.append((name, fn.types[:fn.arity], fn.result))
-        abi = (sorted(program.enums), imports, program.path, path == program.path)
+        abi = (program.limits, sorted(program.enums), imports, program.path, path == program.path)
         key = sha256(repr((compiler, abi, functions)).encode()).hexdigest()
         obj = directory / (sha256(path.encode()).hexdigest() + ".o")
         metadata = obj.with_suffix(".o.nax-build")

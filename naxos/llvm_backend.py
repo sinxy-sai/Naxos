@@ -8,7 +8,7 @@ from llvmlite import binding as llvm, ir
 
 from .typesys import INTEGERS, REALS, parts
 from .bytecode import (
-    BRANCHES, HEAP_LIMIT, INPUT_LIMIT, MAX_DEPTH, RUNTIME_ERROR,
+    BRANCHES, RUNTIME_ERROR,
     Function, Instruction, Program,
 )
 
@@ -216,6 +216,11 @@ class FunctionEmitter:
             ret.ret(ir.Constant(module.type_of(fn.result), None))
 
     def emit(self):
+        from .ssa import lifetimes
+        inputs, releases = lifetimes(self.fn)
+        for r in self.roots.keys() - inputs[0]:
+            if r < self.fn.arity:
+                self.b.store(PTR(None), self.roots[r])
         # Split at branch destinations and conditional fallthroughs.
         leaders = {0}
         for pc, inst in enumerate(self.fn.code):
@@ -252,6 +257,9 @@ class FunctionEmitter:
                 result = self.instruction(inst, args)
                 if inst.dst is not None:
                     self.assign(inst.dst, result)
+                # Keep call arguments rooted until the callee has returned.
+                for r in sorted(releases.get(pc, set()) & self.roots.keys()):
+                    self.b.store(PTR(None), self.roots[r])
 
     def owner(self, value):
         if value.type == SLICE:
@@ -294,7 +302,7 @@ class FunctionEmitter:
         b.position_at_end(ok)
 
     def allocate(self, inst, size, scan=False):
-        ptr = self.runtime("nx_alloc", size, I64(HEAP_LIMIT), I1(scan))
+        ptr = self.runtime("nx_alloc", size, I64(self.module.program.limits.heap), I1(scan))
         self.guard(inst, self.b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
         return ptr
 
@@ -330,7 +338,7 @@ class FunctionEmitter:
         return self.b.bitcast(self.b.gep(obj, [I64(8)]), I64.as_pointer())
 
     def append(self, inst, obj, stride):
-        addr = self.runtime("nx_append", obj, I64(stride), I64(HEAP_LIMIT))
+        addr = self.runtime("nx_append", obj, I64(stride), I64(self.module.program.limits.heap))
         self.guard(inst, self.b.icmp_unsigned("==", addr, PTR(None)), "heap limit exceeded")
         return addr
 
@@ -446,7 +454,7 @@ class FunctionEmitter:
                 b.store(x, self.module.tracing)
             case "attempt":
                 depth = self.func.args[0]
-                with b.if_then(b.icmp_unsigned("<", depth, I32(MAX_DEPTH))):
+                with b.if_then(b.icmp_unsigned("<", depth, I32(self.module.program.limits.depth))):
                     old = b.load(self.module.catching)
                     b.store(I1(1), self.module.catching)
                     ret = self.module.type_of(parts(typ)[1][0])
@@ -465,7 +473,7 @@ class FunctionEmitter:
                             self.slot_store(slot, result)
             case "call" | "invoke":
                 depth = self.func.args[0]
-                self.guard(inst, b.icmp_unsigned(">=", depth, I32(MAX_DEPTH)),
+                self.guard(inst, b.icmp_unsigned(">=", depth, I32(self.module.program.limits.depth)),
                            "call depth limit exceeded")
                 if op == "invoke":
                     ret = VOID if inst.dst is None else self.module.type_of(self.fn.types[inst.dst])
@@ -535,7 +543,7 @@ class FunctionEmitter:
                 return self.container_access(inst, values, typ.startswith("map["))
             case "ints":
                 self.guard(inst, b.icmp_signed("<", x, I64(0)), "negative array length")
-                self.guard(inst, b.icmp_unsigned(">", x, I64(HEAP_LIMIT // 8)), "heap limit exceeded")
+                self.guard(inst, b.icmp_unsigned(">", x, I64(self.module.program.limits.heap // 8)), "heap limit exceeded")
                 return self.pair(self.allocate(inst, b.mul(x, I64(8))), x)
             case "load" | "store":
                 ptr, size = self.unpack(x)
@@ -588,9 +596,9 @@ class FunctionEmitter:
             case "read_into":
                 file = self.runtime("nx_open", *self.unpack(x), self.module.string(b"rb"))
                 with b.if_then(b.icmp_unsigned("!=", file, PTR(None))):
-                    result = self.runtime("nx_file_read", file, I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                    result = self.runtime("nx_file_read", file, I64(self.module.program.limits.input), I64(self.module.program.limits.heap))
                     ptr, size = self.unpack(result)
-                    with b.if_then(b.icmp_unsigned("<=", size, I64(INPUT_LIMIT))):
+                    with b.if_then(b.icmp_unsigned("<=", size, I64(self.module.program.limits.input))):
                         self.guard(inst, b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
                         self.slot_store(y, I64(0))
                         self.slot_store(b.gep(y, [I64(24)]), self.pair(ptr, size))
@@ -598,13 +606,13 @@ class FunctionEmitter:
                 if op == "read_file":
                     file = self.runtime("nx_open", *self.unpack(x), self.module.string(b"rb"))
                     self.guard(inst, b.icmp_unsigned("==", file, PTR(None)), "file read error")
-                    result = self.runtime("nx_file_read", file, I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                    result = self.runtime("nx_file_read", file, I64(self.module.program.limits.input), I64(self.module.program.limits.heap))
                 else:
-                    result = self.runtime("nx_read", I64(INPUT_LIMIT), I64(HEAP_LIMIT))
+                    result = self.runtime("nx_read", I64(self.module.program.limits.input), I64(self.module.program.limits.heap))
                 ptr, size = self.unpack(result)
                 self.guard(inst, b.icmp_signed("<", size, I64(0)),
                            "input error" if op == "read" else "file read error")
-                self.guard(inst, b.icmp_unsigned(">", size, I64(INPUT_LIMIT)), "input limit exceeded")
+                self.guard(inst, b.icmp_unsigned(">", size, I64(self.module.program.limits.input)), "input limit exceeded")
                 self.guard(inst, b.icmp_unsigned("==", ptr, PTR(None)), "heap limit exceeded")
                 return self.pair(ptr, size)
             case "collect":

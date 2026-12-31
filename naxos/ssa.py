@@ -136,3 +136,24 @@ def listing(program):
                     values.append(f"B{op.data}" if op.op in BRANCHES else repr(op.data))
                 lines.append(f"  {lhs}{op.op} {', '.join(values)}".rstrip())
     return "\n".join(lines)+"\n"
+
+
+def lifetimes(fn):
+    """Live inputs at each instruction and last uses to clear on normal return."""
+    blocks = graph(fn)
+    liveness(fn, blocks)
+    inputs, releases = {}, {}
+    for start, b in blocks.items():
+        if start == -1:
+            continue
+        live = b.live_out.copy()
+        for pc in reversed(range(start, b.end)):
+            inst = fn.code[pc]
+            used = set(inst.args)
+            if inst.dst is not None:
+                used.add(inst.dst)
+            releases[pc] = used - live
+            live.discard(inst.dst)
+            live.update(inst.args)
+            inputs[pc] = live.copy()
+    return inputs, releases
