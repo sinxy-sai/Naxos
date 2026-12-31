@@ -268,18 +268,110 @@ fail:
 ; occupies two slots (key then value). Keys are compared by byte content.
 declare i32 @memcmp(ptr, ptr, i64)
 
+; A map buffer ends in one 24-byte metadata slot per entry. The first
+; two words hold bucket heads and collision links (index + 1). Keep
+; the GC owner word zero, exactly as in an integer slot.
+define internal ptr @nx_bucket(ptr %obj, ptr %key, i64 %len) {
+entry:
+  %cap = load i64, ptr %obj
+  %mask = sub i64 %cap, 1
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %step]
+  %hash = phi i64 [1469598103934665603, %entry], [%h, %step]
+  %end = icmp eq i64 %i, %len
+  br i1 %end, label %done, label %step
+step:
+  %p = getelementptr i8, ptr %key, i64 %i
+  %c = load i8, ptr %p
+  %v = zext i8 %c to i64
+  %x = xor i64 %hash, %v
+  %h = mul i64 %x, 1099511628211
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  %index = and i64 %hash, %mask
+  %start = mul i64 %cap, 48
+  %delta = mul i64 %index, 24
+  %offset = add i64 %start, %delta
+  %bucket = getelementptr i8, ptr %buf, i64 %offset
+  ret ptr %bucket
+}
+
+define internal ptr @nx_link_slot(ptr %obj, i64 %i) {
+  %cap = load i64, ptr %obj
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
+  %start = mul i64 %cap, 48
+  %delta = mul i64 %i, 24
+  %offset = add i64 %start, %delta
+  %slot = getelementptr i8, ptr %buf, i64 %offset
+  %link = getelementptr i64, ptr %slot, i64 1
+  ret ptr %link
+}
+
+define void @nx_index(ptr %obj, i64 %i) {
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
+  %offset = mul i64 %i, 48
+  %slot = getelementptr i8, ptr %buf, i64 %offset
+  %lp = getelementptr i64, ptr %slot, i64 1
+  %key = load ptr, ptr %slot
+  %len = load i64, ptr %lp
+  %bucket = call ptr @nx_bucket(ptr %obj, ptr %key, i64 %len)
+  %old = load i64, ptr %bucket
+  %link = call ptr @nx_link_slot(ptr %obj, i64 %i)
+  store i64 %old, ptr %link
+  %value = add i64 %i, 1
+  store i64 %value, ptr %bucket
+  ret void
+}
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+
+define internal void @nx_reindex(ptr %obj, i64 %count) {
+entry:
+  %cap = load i64, ptr %obj
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
+  %offset = mul i64 %cap, 48
+  %size = mul i64 %cap, 24
+  %p = getelementptr i8, ptr %buf, i64 %offset
+  call void @llvm.memset.p0.i64(ptr %p, i8 0, i64 %size, i1 false)
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %step]
+  %end = icmp eq i64 %i, %count
+  br i1 %end, label %done, label %step
+step:
+  call void @nx_index(ptr %obj, i64 %i)
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  ret void
+}
+
 define i64 @nx_find(ptr %obj, ptr %key, i64 %len) {
 entry:
   %bp = getelementptr i64, ptr %obj, i64 2
   %buf = load ptr, ptr %bp
   %np = getelementptr i64, ptr %obj, i64 1
   %n = load i64, ptr %np
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %missing, label %start
+start:
+  %bucket = call ptr @nx_bucket(ptr %obj, ptr %key, i64 %len)
   br label %loop
 loop:
-  %i = phi i64 [ 0, %entry ], [ %next, %advance ]
-  %end = icmp eq i64 %i, %n
-  br i1 %end, label %done, label %check
+  %p = phi ptr [ %bucket, %start ], [ %link, %advance ]
+  %id = load i64, ptr %p
+  %end = icmp eq i64 %id, 0
+  br i1 %end, label %missing, label %check
 check:
+  %i = sub i64 %id, 1
   %offset = mul i64 %i, 48
   %slot = getelementptr i8, ptr %buf, i64 %offset
   %lp = getelementptr i64, ptr %slot, i64 1
@@ -292,10 +384,38 @@ compare:
   %eq = icmp eq i32 %cmp, 0
   br i1 %eq, label %done, label %advance
 advance:
-  %next = add i64 %i, 1
+  %link = call ptr @nx_link_slot(ptr %obj, i64 %i)
   br label %loop
 done:
   ret i64 %i
+missing:
+  ret i64 %n
+}
+
+define i1 @nx_remove(ptr %obj, ptr %key, i64 %len) {
+entry:
+  %i = call i64 @nx_find(ptr %obj, ptr %key, i64 %len)
+  %np = getelementptr i64, ptr %obj, i64 1
+  %n = load i64, ptr %np
+  %found = icmp ult i64 %i, %n
+  br i1 %found, label %remove, label %end
+remove:
+  %bp = getelementptr i64, ptr %obj, i64 2
+  %buf = load ptr, ptr %bp
+  %last = sub i64 %n, 1
+  %offset = mul i64 %i, 48
+  %dst = getelementptr i8, ptr %buf, i64 %offset
+  %src = getelementptr i8, ptr %dst, i64 48
+  %count = sub i64 %last, %i
+  %bytes = mul i64 %count, 48
+  call void @llvm.memmove.p0.p0.i64(ptr %dst, ptr %src, i64 %bytes, i1 false)
+  %p = getelementptr i8, ptr %dst, i64 %bytes
+  call void @llvm.memset.p0.i64(ptr %p, i8 0, i64 48, i1 false)
+  store i64 %last, ptr %np
+  call void @nx_reindex(ptr %obj, i64 %last)
+  br label %end
+end:
+  ret i1 %found
 }
 
 ; Return the address of a new entry or null on allocation failure.
@@ -314,7 +434,9 @@ grow:
   %empty = icmp eq i64 %cap, 0
   %double = mul i64 %cap, 2
   %newcap = select i1 %empty, i64 4, i64 %double
-  %bytes = mul i64 %newcap, %stride
+  %map = icmp eq i64 %stride, 48
+  %width = select i1 %map, i64 72, i64 %stride
+  %bytes = mul i64 %newcap, %width
   %new = call ptr @nx_alloc(i64 %bytes, i64 %limit, i1 true)
   %oom = icmp eq ptr %new, null
   br i1 %oom, label %fail, label %copy
@@ -322,9 +444,12 @@ copy:
   call void @llvm.memcpy.p0.p0.i64(ptr %new, ptr %buf, i64 %used, i1 false)
   store ptr %new, ptr %bp
   store i64 %newcap, ptr %cp
+  br i1 %map, label %rehash, label %append
+rehash:
+  call void @nx_reindex(ptr %obj, i64 %n)
   br label %append
 append:
-  %base = phi ptr [ %buf, %entry ], [ %new, %copy ]
+  %base = phi ptr [ %buf, %entry ], [ %new, %copy ], [ %new, %rehash ]
   %next = add i64 %n, 1
   store i64 %next, ptr %np
   %addr = getelementptr i8, ptr %base, i64 %used
@@ -395,4 +520,26 @@ error:
 oom:
   call i32 @fclose(ptr %f)
   ret {ptr, i64} zeroinitializer
+}
+
+; Count leading bytes of UTF-8 code points.
+define i64 @nx_runes(ptr %s, i64 %n) {
+entry:
+  br label %test
+test:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %count = phi i64 [0, %entry], [%sum, %body]
+  %end = icmp eq i64 %i, %n
+  br i1 %end, label %done, label %body
+body:
+  %p = getelementptr i8, ptr %s, i64 %i
+  %byte = load i8, ptr %p
+  %high = and i8 %byte, -64
+  %first = icmp ne i8 %high, -128
+  %delta = zext i1 %first to i64
+  %sum = add i64 %count, %delta
+  %next = add i64 %i, 1
+  br label %test
+done:
+  ret i64 %count
 }

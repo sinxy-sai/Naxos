@@ -20,6 +20,9 @@ _Static_assert(sizeof(V) == 24, "expected native runtime slot layout");
 extern void nx_enter(void *, int64_t), nx_leave(void), nx_collect(void), nx_release(void);
 extern void *nx_alloc(int64_t, int64_t, bool);
 extern void *nx_append(void *, int64_t, int64_t);
+extern void nx_index(void *, int64_t);
+extern bool nx_remove(void *, void *, int64_t);
+extern int64_t nx_runes(void *, int64_t);
 extern int64_t nx_find(void *, void *, int64_t);
 extern int64_t nx_decimal(char *, int64_t);
 extern Pair nx_read(int64_t, int64_t), nx_file_read(FILE *, int64_t, int64_t);
@@ -117,6 +120,17 @@ static V *vec_slot(V obj, V i) {
 }
 static V vec_load(V obj, V i) { return *vec_slot(obj, i); }
 static void vec_store(V obj, V i, V value) { *vec_slot(obj, i) = value; }
+static V op_rune_count(V s) { return num(nx_runes(s.p, s.n)); }
+static V op_to_float(V x) { return real((double)x.i); }
+static V op_to_int(V x) {
+    if (!(x.f >= -0x1p63 && x.f < 0x1p63)) fail("integer conversion out of range");
+    return num((int64_t)x.f);
+}
+static V op_key_at(V x, V i) {
+    V *buf = x.p;
+    return ((V *)buf->owner)[2 * checked(*buf, i)];
+}
+static V op_remove(V obj, V key) { return num(nx_remove(obj.p, key.p, key.n)); }
 static V op_has(V obj, V key) { return num(nx_find(obj.p, key.p, key.n) < count(obj).i); }
 static V *map_slot(V obj, V key, bool create) {
     int64_t i = nx_find(obj.p, key.p, key.n);
@@ -124,6 +138,7 @@ static V *map_slot(V obj, V key, bool create) {
     if (i == buf->n) {
         if (!create) fail("missing map key");
         *append(obj, 48) = key;
+        nx_index(obj.p, i);
     }
     return (V *)buf->owner + 2 * i + 1;
 }
