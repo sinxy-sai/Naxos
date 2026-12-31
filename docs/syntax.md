@@ -462,3 +462,7 @@ sh bootstrap/standalone.sh build/naxc 通过仓库内 C 种子完成两代自举
 ### 静态检查、API 文档和编辑器
 
 lint FILE 或目录检查未使用、遮蔽和多余 mut，以下划线开头的变量可显式忽略。doc FILE -o api.md 从声明和 /// 注释生成接口文档。LSP 支持同文件按词法作用域跳转、查找引用和保守重命名。
+
+### VS Code 与虚拟机调试
+
+editors/vscode 是本地 VS Code 扩展，提供高亮、语言服务器和调试适配器。naxos dap 支持按行断点、暂停、继续、步入、步出、单步、调用栈与局部值预览。使用无优化 VM，标准输入为空，不加载外部库。

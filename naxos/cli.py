@@ -33,6 +33,7 @@ def arguments() -> argparse.ArgumentParser:
     fmt.add_argument("source", type=Path)
     fmt.add_argument("--check", action="store_true", help="report files without changing them")
     commands.add_parser("repl", help="start an interactive VM session")
+    commands.add_parser("dap", help="serve VM Debug Adapter Protocol over stdio")
     commands.add_parser("lsp", help="serve Language Server Protocol over stdio")
     pkg = commands.add_parser("pkg", help="manage local and Git dependencies in naxos.json")
     actions = pkg.add_subparsers(dest="action", required=True)
@@ -137,6 +138,9 @@ def dispatch(args) -> int:
     if args.command == "fmt":
         from .formatter import format_files
         return format_files(args.source, args.check)
+    if args.command == "dap":
+        from .debugger import serve
+        return serve(sys.stdin.buffer, sys.stdout.buffer)
     if args.command == "lsp":
         from .lsp import serve
         return serve(sys.stdin.buffer, sys.stdout.buffer)

@@ -1,0 +1,30 @@
+{
+  "name": "naxos-language",
+  "displayName": "Naxos",
+  "description": "Language tools and VM debugging for Naxos",
+  "publisher": "naxos-local",
+  "version": "0.1.0",
+  "engines": {"vscode": "^1.85.0"},
+  "activationEvents": ["onLanguage:naxos", "onDebugResolve:naxos"],
+  "main": "./extension.js",
+  "dependencies": {"vscode-languageclient": "9.0.1"},
+  "capabilities": {"untrustedWorkspaces": {"supported": false}},
+  "contributes": {
+    "languages": [{"id":"naxos","aliases":["Naxos"],"extensions":[".nax"]}],
+    "grammars": [{"language":"naxos","scopeName":"source.naxos","path":"./naxos.tmLanguage.json"}],
+    "configuration": {
+      "title":"Naxos",
+      "properties":{"naxos.executable":{"type":"string","default":"naxos","description":"Naxos CLI path"}}
+    },
+    "debuggers": [{
+      "type":"naxos","label":"Naxos VM","languages":["naxos"],
+      "configurationAttributes":{"launch":{"required":["program"],"properties":{
+        "program":{"type":"string","default":"${file}"},
+        "args":{"type":"array","items":{"type":"string"}},
+        "stopOnEntry":{"type":"boolean","default":false}
+      }}},
+      "initialConfigurations":[{"type":"naxos","request":"launch","name":"Debug Naxos","program":"${file}"}]
+    }],
+    "breakpoints":[{"language":"naxos"}]
+  }
+}
