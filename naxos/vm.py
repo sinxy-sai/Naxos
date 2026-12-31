@@ -104,8 +104,9 @@ class Fault(Exception):
 
 
 def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO,
-            argv=(), externals=None, *, session=None, debugger=None) -> int:
-    stack = [Frame.enter(program.functions["main"], [], None)]
+            argv=(), externals=None, *, session=None, debugger=None, worker=None) -> int:
+    name, values = worker if worker else ("main", [])
+    stack = [Frame.enter(program.functions[name], values, None)]
     used = 0
     cache = {} if session is None else None
     if session is not None:
@@ -214,6 +215,15 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = frame.environment[data]
                 case "address":
                     result = data
+                case "fork_join":
+                    from concurrent.futures import ThreadPoolExecutor
+                    reserve(48)
+                    def run_one(x):
+                        return execute(program, stdin, stdout, stderr, worker=(data,[x]))
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        future = pool.submit(run_one, a)
+                        second = run_one(b)
+                        result = [future.result(), second]
                 case "trace_calls":
                     tracing = a
                     continue
@@ -241,7 +251,7 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     if not stack:
                         if session is not None:
                             session.update(pc=frame.pc - 1, registers=frame.registers)
-                        return (a or 0) & 255
+                        return a if worker else (a or 0) & 255
                     if handlers and handlers[-1][0] == len(stack):
                         _, box = handlers.pop()
                         box[:] = [0, a]

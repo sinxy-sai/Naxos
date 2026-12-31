@@ -23,7 +23,7 @@ class Instruction:
     def __str__(self) -> str:
         result = "" if self.dst is None else f"r{self.dst} = "
         operands = [f"r{i}" for i in self.args]
-        if self.op in ("call", "extern", "address"):
+        if self.op in ("call", "extern", "address", "fork_join"):
             operands.insert(0, self.data)
         elif self.op in ("getfield", "setfield", "capture"):
             operands.append(str(self.data))
@@ -80,3 +80,13 @@ class Program:
 
     def error(self, token: Token, reason: str) -> str:
         return f"{token.path or self.path}:{token.line}:{token.column}: runtime error: {reason}"
+
+
+WORKER_OPS = frozenset("const copy neg not + - * & | ^ << >> == != < <= > >= jump br_true br_false ret".split())
+
+
+def worker_safe(fn):
+    """A heap-free leaf cannot touch the collector or global error state."""
+    return (fn.arity == 1 and fn.types[0] == fn.result == "int"
+            and all(t in ("int","bool") for t in fn.types)
+            and all(inst.op in WORKER_OPS for inst in fn.code))

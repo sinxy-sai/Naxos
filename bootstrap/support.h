@@ -1,6 +1,7 @@
 // C11 adapters for the bootstrap code generator on 64-bit POSIX hosts.
 // The shared LLVM runtime owns allocation, tracing, buffers and I/O.
 #include <stdint.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -72,6 +73,7 @@ static _Noreturn void fail(const char *reason) {
     V r[N]; \
     struct { void *prev; int64_t n; void *roots[N]; } frame = {0}; \
     nx_enter(&frame, N)
+#define LOCAL_FRAME(N) V r[N]; struct { void *roots[N]; } frame
 #define SET(I, EXPR) do { r[I] = (EXPR); frame.roots[I] = r[I].owner; } while (0)
 #define RETURN(EXPR) do { V result = (EXPR); nx_leave(); --depth; return result; } while (0)
 #define ENTRY(FN) int main(int argc, char **argv) { \
@@ -102,6 +104,21 @@ static V record(int64_t count, V *fields) {
     V obj = owned(nx_alloc(count * sizeof(V), HEAP, true), count);
     if (count) memcpy(obj.p, fields, count * sizeof(V));
     return obj;
+}
+typedef V (*Worker)(V*,V);
+typedef struct { Worker code; V value; } Job;
+static void *run_job(void *p) {
+    Job *job = p;
+    job->value = job->code(&job->value,num(0));
+    return NULL;
+}
+static V fork_pair(Worker worker, V a, V b) {
+    Job left = {worker,a};
+    pthread_t thread;
+    if (pthread_create(&thread,NULL,run_job,&left)) fail("thread creation failed");
+    V second = worker(&b,num(0));
+    if (pthread_join(thread,NULL)) fail("thread join failed");
+    return record(2,(V[]){left.value,second});
 }
 static V getfield(V x, int i) { return ((V *)x.p)[i]; }
 static V invoke(V *args) {

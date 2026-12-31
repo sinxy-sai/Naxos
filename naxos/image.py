@@ -5,7 +5,7 @@ import hashlib
 import json
 import math
 
-from .bytecode import BRANCHES, Function, Instruction, Limits, Program
+from .bytecode import worker_safe, BRANCHES, Function, Instruction, Limits, Program
 from .lexer import Token
 from .ssa import lifetimes
 
@@ -15,7 +15,7 @@ ARITY = {
     0: "const jump capture address container argc read collect",
     1: "cast copy neg not br_true br_false trace_calls len ints getfield pop rune_count "
        "to_float to_int byte_str text arg read_file write print",
-    2: "& | ^ << >> + - * / % == != < <= > >= attempt setfield push key_at remove has load "
+    2: "fork_join & | ^ << >> + - * / % == != < <= > >= attempt setfield push key_at remove has load "
        "concat write_file append_file read_into",
     3: "store bounds slice",
 }
@@ -76,6 +76,8 @@ def validate(fn, functions):
             require(type(data) is int and 0 <= data < len(fn.code))
         elif op in ("getfield","setfield","capture"):
             require(type(data) is int and data >= 0)
+        elif op == "fork_join":
+            require(worker_safe(functions[data]))
         elif op in ("call","address"):
             require(data in functions)
         elif op == "const":

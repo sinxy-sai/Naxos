@@ -89,6 +89,7 @@ fn operation(f: Function, op: Op) -> str {
     if k == "copy" { return a; }
     if k == "capture" { return "getfield(env," + op.data + ")"; }
     if k == "address" { return "num((intptr_t)&fn" + text(f.mod.ids[op.data]) + ")"; }
+    if k == "fork_join" { return "fork_pair(fn"+text(f.mod.ids[op.data])+","+a+")"; }
     if k == "invoke" { return "invoke((V[]){" + a + "})"; }
     if k == "extern" { return external_call(f, op); }
     if k == "call" || k == "record" {
@@ -167,7 +168,8 @@ fn instruction(f: Function, op: Op) {
         write("site(file," + text(op.tok.line) + "," + text(op.tok.column) + "); ");
     }
     if k == "ret" {
-        if len(op.args) == 0 { print("RETURN(num(0));"); }
+        if worker_safe(f) { print("return "+arguments(op)+";"); }
+        else if len(op.args) == 0 { print("RETURN(num(0));"); }
         else { print("RETURN(" + arguments(op) + ");"); }
     } else if k == "jump" {
         print("goto L" + op.data + ";");
@@ -206,7 +208,8 @@ fn emit_c(m: Module) {
         write("static const char file[] = \"");
         for c in m.paths[f.decl.value] { write(byte_escape(c)); }
         print("\";");
-        print("FRAME(" + text(len(f.types) + 1) + ");");
+        if worker_safe(f) { print("LOCAL_FRAME("+text(len(f.types)+1)+");"); }
+        else { print("FRAME(" + text(len(f.types) + 1) + ");"); }
         let mut j = 0;
         while j < len(f.decl.kids[1].kids) {
             print("SET(" + text(j) + ", args[" + text(j) + "]);");

@@ -184,3 +184,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 静态检查、API 文档和编辑器。见语法手册与 tests/test_features.py。
 - VS Code 与虚拟机调试。见语法手册与 tests/test_features.py。
 - TCP 网络库。见语法手册与 tests/test_features.py。
+- 多线程分叉和汇合。见语法手册与 tests/test_features.py。

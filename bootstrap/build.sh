@@ -38,6 +38,6 @@ fi
     < "$dir/program.c" -o "$dir/program.ll"
 "$CLANG" -Wno-override-module -c "$dir/program.ll" -o "$dir/program.o"
 "$CLANG" -Wno-override-module -c "$root/naxos/runtime.ll" -o "$dir/runtime.o"
-"$CC" "$dir/program.o" "$dir/runtime.o" "$@" -o "$dir/program"
+"$CC" -pthread "$dir/program.o" "$dir/runtime.o" "$@" -o "$dir/program"
 mv "$dir/program.ll" "$out.ll"
 mv "$dir/program" "$out"

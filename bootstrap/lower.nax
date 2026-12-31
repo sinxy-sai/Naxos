@@ -91,7 +91,7 @@ fn floating(t:str) -> bool { return t == "float" || t == "f32" || t == "f64"; }
 
 fn builtin(s: str) -> bool {
     if integral(s) || floating(s) { return true; }
-    return s == "attempt" || s == "trace_calls" || s == "byte_str" || s == "stringify" || s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
+    return s == "fork_join" || s == "attempt" || s == "trace_calls" || s == "byte_str" || s == "stringify" || s == "remove" || s == "rune_count" || s == "to_int" || s == "to_float" ||
            s == "print" || s == "write" || s == "read" || s == "slice" || s == "text" ||
            s == "len" || s == "ints" || s == "push" || s == "pop" || s == "has" ||
            s == "argc" || s == "arg" || s == "collect" || s == "read_file" ||
@@ -590,6 +590,16 @@ fn local_reg(f: Function, name: str) -> int {
 
 fn call(f: Function, n: Node) -> int {
     let m = f.mod;
+    if n.value == "fork_join" {
+        if len(n.kids)!=3 || n.kids[0].tag!="name" || local_reg(f,n.kids[0].value)>=0 {
+            return reject(f,n,"expected a named worker and two integers");
+        }
+        let a=value(f,n.kids[1]);
+        let b=value(f,n.kids[2]);
+        require(f,n,a,"int");
+        require(f,n,b,"int");
+        return produce(f,n,"fork_join","$tuple[int,int]",two(a,b),n.kids[0].value);
+    }
     let args = vec[int]();
     let mut i = 0;
     while i < len(n.kids) {
@@ -1312,6 +1322,19 @@ fn lower_function(f: Function) {
     }
 }
 
+fn worker_safe(f:Function)->bool {
+    if len(f.decl.kids[1].kids)!=1 || f.types[0]!="int" || f.result!="int" { return false; }
+    for t in f.types { if t!="int" && t!="bool" { return false; } }
+    for op in f.ops {
+        let k=op.code;
+        if k!="const" && k!="copy" && k!="neg" && k!="not" && k!="+" && k!="-" &&
+           k!="*" && k!="&" && k!="|" && k!="^" && k!="<<" && k!=">>" && k!="==" &&
+           k!="!=" && k!="<" && k!=">" && k!="<=" && k!=">=" && k!="jump" &&
+           k!="br_true" && k!="br_false" && k!="ret" { return false; }
+    }
+    return true;
+}
+
 fn compile(path: str) -> Module {
     let m = Module(map[str](), map[map[str]](), map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
     // The optional driver supplies canonical edges without modifying source bytes.
@@ -1350,6 +1373,15 @@ fn compile(path: str) -> Module {
     while i < len(m.queue) && !m.bad {
         lower_function(m.queue[i]);
         i = i + 1;
+    }
+    if !m.bad {
+        for f in m.queue {
+            for op in f.ops {
+                if op.code=="fork_join" && (!has(m.ids,op.data) || !worker_safe(m.queue[m.ids[op.data]])) {
+                    reject(f,node(op.tok,"worker",op.data),"worker must be a heap-free fn(int)->int leaf");
+                }
+            }
+        }
     }
     return m;
 }

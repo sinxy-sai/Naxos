@@ -55,6 +55,9 @@ class NativeCode:
             if WINDOWS:
                 # Resolve the C runtime explicitly on Windows. ORC may also
                 # emit a stack probe for large functions at -O0.
+                kernel = ctypes.WinDLL("kernel32")
+                for name in ("CreateThread", "WaitForSingleObject", "CloseHandle"):
+                    library.import_symbol(name, ctypes.cast(getattr(kernel,name), ctypes.c_void_p).value)
                 crt = ctypes.CDLL("ucrtbase")
                 for name in (
                     "_setmode", "_read", "_write", "memcpy", "memcmp", "memmove",
@@ -106,6 +109,8 @@ def link_objects(output, objects, lib=None):
             paths.append(str(obj))
         exe = Path(folder) / ("program.exe" if WINDOWS else "program")
         libraries = [str(lib.resolve(strict=True))] if lib else []
+        if not WINDOWS:
+            libraries.append("-pthread")
         result = subprocess.run([driver, *paths, *libraries, "-o", str(exe)], capture_output=True)
         if result.returncode:
             message = result.stderr.decode(errors="replace").strip()

@@ -58,7 +58,7 @@ def decode(rows, paths=None, entry="<bootstrap>"):
                 data = float(data)
             else:
                 data = int(data)
-        elif op not in ("call", "extern", "address"):
+        elif op not in ("call", "extern", "address", "fork_join"):
             data = None
         fn.code.append(Instruction(token, op, dst, args, data))
     return Program(entry, functions, enums, externals)
