@@ -84,6 +84,10 @@ static V record(int64_t count, V *fields) {
     return obj;
 }
 static V getfield(V x, int i) { return ((V *)x.p)[i]; }
+static V invoke(V *args) {
+    V (*target)(V *) = (V (*)(V *))(intptr_t)getfield(args[0], 0).i;
+    return target(args + 1);
+}
 static void setfield(V x, V value, int i) { ((V *)x.p)[i] = value; }
 
 static V op_container(void) { return owned(nx_alloc(sizeof(V), HEAP, true), 0); }

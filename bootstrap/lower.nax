@@ -180,6 +180,14 @@ fn load_module(m: Module, path: str, entry: bool) {
 
 // Validate unused declarations as well as signatures reached by calls.
 fn valid_type(m: Module, t: str, generic: map[bool]) -> bool {
+    if starts(t, "fn[") {
+        let fields = arguments_of(t);
+        for i in 0..len(fields) {
+            if i == 0 && fields[i] == "void" { continue; }
+            if !valid_type(m, fields[i], generic) { return false; }
+        }
+        return true;
+    }
     if dynamic(t) { return valid_type(m, inner(t), generic); }
     if has(generic, t) || t == "int" || t == "float" || t == "str" || t == "bool" || t == "[int]" {
         return true;
@@ -383,6 +391,15 @@ fn infer(f: Function, d: Node, args: vec[int], param: str) -> str {
     return "";
 }
 
+fn local_reg(f: Function, name: str) -> int {
+    let mut i = len(f.locals);
+    while i > 0 {
+        i -= 1;
+        if f.locals[i].name == name { return f.locals[i].reg; }
+    }
+    return -1;
+}
+
 fn call(f: Function, n: Node) -> int {
     let m = f.mod;
     let args = vec[int]();
@@ -393,6 +410,17 @@ fn call(f: Function, n: Node) -> int {
     }
     if m.bad { return -1; }
     let mut name = resolve_type(f, n.value);
+    let local = local_reg(f, n.value);
+    if local >= 0 && starts(typ(f, local), "fn[") {
+        let types = arguments_of(typ(f, local));
+        let values = one(local);
+        if len(args) + 1 != len(types) { return reject(f, n, "wrong callback argument count"); }
+        for j in 0..len(args) {
+            require(f, n, args[j], types[j + 1]);
+            push(values, args[j]);
+        }
+        return produce(f, n, "invoke", types[0], values, "");
+    }
     if name == "try_read_file" {
         if len(args) != 1 || typ(f, args[0]) != "str" { return reject(f, n, "expected a path"); }
         let tag = produce(f, n, "const", "int", vec[int](), "1");
@@ -616,7 +644,18 @@ fn value(f: Function, n: Node) -> int {
     if f.mod.bad { return -1; }
     let k = n.tag;
     let s = n.value;
-    if k == "name" { return lookup(f, n, false); }
+    if k == "name" {
+        if local_reg(f, s) < 0 && has(f.mod.decls, s) {
+            let d = f.mod.decls[s];
+            if d.tag == "fn" && len(d.kids[0].kids) == 0 {
+                let mut sig = "fn[" + d.kids[2].value;
+                for param in d.kids[1].kids { sig += "," + param.kids[0].value; }
+                let addr = produce(f, n, "address", "int", vec[int](), s);
+                return produce(f, n, "record", sig + "]", one(addr), "");
+            }
+        }
+        return lookup(f, n, false);
+    }
     if k == "try" {
         let obj = value(f, n.kids[0]);
         let t = typ(f, obj);

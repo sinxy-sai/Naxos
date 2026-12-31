@@ -23,7 +23,7 @@ class Instruction:
     def __str__(self) -> str:
         result = "" if self.dst is None else f"r{self.dst} = "
         operands = [f"r{i}" for i in self.args]
-        if self.op in ("call", "extern"):
+        if self.op in ("call", "extern", "address"):
             operands.insert(0, self.data)
         elif self.op in ("getfield", "setfield"):
             operands.append(str(self.data))

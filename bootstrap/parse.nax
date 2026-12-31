@@ -67,6 +67,19 @@ fn type_params(p: Cursor, n: Node) {
 fn parse_type(p: Cursor) -> str {
     let t = take(p);
     let k = t.kind;
+    if k == "fn" {
+        need(p, "(");
+        let mut args = "";
+        if peek(p).kind != ")" {
+            args += "," + parse_type(p);
+            while accept(p, ",") { args += "," + parse_type(p); }
+        }
+        need(p, ")");
+        need(p, "->");
+        let mut result = "void";
+        if !accept(p, "void") { result = parse_type(p); }
+        return "fn[" + result + args + "]";
+    }
     if k == "[" {
         need(p, "int");
         need(p, "]");

@@ -161,10 +161,15 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = ffi.invoke(externals[data], program.externals[data], (regs[i] for i in args))
                     if inst.dst is None:
                         continue
-                case "call":
+                case "address":
+                    result = data
+                case "call" | "invoke":
                     if len(stack) >= MAX_DEPTH:
                         raise Fault("call depth limit exceeded")
                     values = [regs[i] for i in args]
+                    if op == "invoke":
+                        closure = values.pop(0)
+                        data = closure[0]
                     stack.append(Frame.enter(program.functions[data], values, inst.dst))
                     continue
                 case "ret":

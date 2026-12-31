@@ -321,3 +321,7 @@ match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，
 ### Option、Result 和可恢复读取
 
 预定义 Option<T> 的 Some(T) 与 None、Result<T,E> 的 Ok(T) 与 Err(E)。后缀 ? 解包成功值，失败时从当前函数直接返回，要求返回同一类且错误类型相同。try_read_file(path) 返回 Result<str,str>，打开、读取失败或超过输入上限时返回 Err("file read error")。read_file 保持原有行为。
+
+### 函数值与高阶函数
+
+函数类型写成 fn(int, int) -> int，也可以返回 void。普通函数可作为参数、局部值、容器元素或返回值。通过局部名字调用。泛型函数和外部函数可用普通函数包装。

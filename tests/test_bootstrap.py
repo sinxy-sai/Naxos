@@ -58,7 +58,7 @@ def decode(rows):
                 data = float(data)
             else:
                 data = int(data)
-        elif op not in ("call", "extern"):
+        elif op not in ("call", "extern", "address"):
             data = None
         fn.code.append(Instruction(token, op, dst, args, data))
     return Program("<bootstrap>", functions, set(), externals)

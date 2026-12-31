@@ -76,6 +76,11 @@ class Types:
 
     def validate(self, t: Token, typ: str, generics=()) -> str:
         name, args = parts(typ)
+        if name == "fn":
+            for i, arg in enumerate(args):
+                if i or arg != "void":
+                    self.validate(t, arg, generics)
+            return typ
         if name in ("vec", "map"):
             arity = 1
         elif name in ("int", "bool", "str", "float", "[int]") or name in generics:
