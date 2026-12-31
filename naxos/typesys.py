@@ -94,7 +94,7 @@ class Types:
             return typ
         if name in ("vec", "map"):
             arity = 1
-        elif name in (*NUMBERS, "bool", "str", "[int]") or name in generics:
+        elif name in (*NUMBERS, "bool", "char", "str", "[int]") or name in generics:
             arity = 0
         elif name in self.params:
             arity = len(self.params[name])

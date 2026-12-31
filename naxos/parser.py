@@ -338,6 +338,21 @@ class Parser:
             left = ast.Binary(op, left, right)
         return left
 
+    def interpolate(self, token):
+        raw = token.text[1:-1]
+        op = replace(token, kind="+", text="+")
+        expr = ast.Literal(token, b"")
+        while "{" in raw:
+            before, _, suffix = raw.partition("{")
+            name, end, raw = suffix.partition("}")
+            if not end or not name.isascii() or not name.isidentifier():
+                raise Diagnostic(token, "expected an interpolation name")
+            value = ast.Name(replace(token, kind="name", text=name))
+            text = ast.Call(replace(token, kind="name", text="stringify"), [value])
+            literal = ast.Literal(token, string_value(replace(token, text='"'+before+'"')))
+            expr = ast.Binary(op, ast.Binary(op, expr, literal), text)
+        return ast.Binary(op, expr, ast.Literal(token, string_value(replace(token, text='"'+raw+'"'))))
+
     def prefix(self) -> ast.Expr:
         token = self.token
         if self.accept("-") or self.accept("!") or self.accept("~"):
@@ -364,7 +379,11 @@ class Parser:
                     items.append(self.expression())
                 expr = ast.TupleExpr(token, items)
             self.expect(")")
+        elif self.accept("character"):
+            expr = ast.Literal(token, b"'" if token.text == "'\\''" else string_value(token))
         elif self.accept("name"):
+            if token.text == "f" and self.token.kind == "string":
+                return self.interpolate(self.take())
             if self.accept(":"):
                 self.expect(":")
                 token = replace(token, text=self.application(token.text))

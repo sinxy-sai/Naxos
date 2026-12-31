@@ -298,6 +298,9 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                 case "concat":
                     reserve(len(a) + len(b))
                     result = HeapBytes(bytes(a) + bytes(b))
+                case "byte_str":
+                    reserve(1)
+                    result = HeapBytes(bytes([a & 255]))
                 case "text":
                     reserve(20)
                     result = HeapBytes(display(a), 20)

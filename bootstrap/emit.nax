@@ -134,7 +134,7 @@ fn operation(f: Function, op: Op) -> str {
     if precedence(k) > 0 {
         let x = reg_name(op.args[0]);
         let y = reg_name(op.args[1]);
-        if t == "str" { return "num(equal(" + a + ")" + k + "1)"; }
+        if t == "str" || t == "char" { return "num(equal(" + a + ")" + k + "1)"; }
         if t == "u64" {
             if k == "/" || k == "%" { return "udivide(" + a + "," + text_flag(k == "%") + ")"; }
             if k == ">>" { return "num((uint64_t)" + x + ".i>>(" + y + ".i&63))"; }

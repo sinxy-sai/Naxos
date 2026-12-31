@@ -21,7 +21,7 @@ VOID = ir.VoidType()
 PAIR = ir.LiteralStructType([PTR, I64])
 SLICE = ir.LiteralStructType([PTR, I64, PTR])
 DOUBLE = ir.DoubleType()
-TYPES = {"float": DOUBLE, "bool": I1, "int": I64, "str": SLICE, "[int]": SLICE, "void": VOID}
+TYPES = {"float": DOUBLE, "bool": I1, "int": I64, "str": SLICE, "char": SLICE, "[int]": SLICE, "void": VOID}
 TYPES.update(dict.fromkeys(INTEGERS, I64))
 TYPES.update(dict.fromkeys(REALS, DOUBLE))
 WINDOWS = os.name == "nt"
@@ -404,7 +404,7 @@ class FunctionEmitter:
             case "<" | "<=" | ">" | ">=" | "==" | "!=":
                 if typ == "u64":
                     return b.icmp_unsigned(op, x, y)
-                if typ != "str":
+                if typ not in ("str", "char"):
                     return b.icmp_signed(op, x, y)
                 a, an = self.unpack(x)
                 c, cn = self.unpack(y)
@@ -519,6 +519,10 @@ class FunctionEmitter:
                 self.runtime("memcpy", ptr, first, n)
                 self.runtime("memcpy", b.gep(ptr, [n]), second, m)
                 return self.pair(ptr, total)
+            case "byte_str":
+                ptr = self.allocate(inst, I64(1))
+                b.store(b.trunc(x, I8), ptr)
+                return self.pair(ptr, I64(1))
             case "text":
                 owner = self.allocate(inst, I64(20))
                 return self.pair(*self.decimal(owner, x), owner)
