@@ -114,7 +114,15 @@ fn prefix(p: Cursor) -> Node {
     let k = t.kind;
     if k == "-" || k == "!" { return child(node(t, "unary", k), prefix(p)); }
     let mut e = node(t, k, t.raw);
-    if k == "(" {
+    if k == "fn" {
+        e.tag = "lambda";
+        need(p, "(");
+        child(e, params(p, ")"));
+        let mut result = "void";
+        if accept(p, "->") && !accept(p, "void") { result = parse_type(p); }
+        child(e, node(t, "type", result));
+        child(e, block(p));
+    } else if k == "(" {
         e = expression(p, 1);
         need(p, ")");
     } else if k == "name" {

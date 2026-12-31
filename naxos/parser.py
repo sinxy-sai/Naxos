@@ -233,7 +233,14 @@ class Parser:
         if self.accept("-") or self.accept("!"):
             return ast.Unary(token, self.prefix())
         expr: ast.Expr
-        if self.accept("("):
+        if self.accept("fn"):
+            self.expect("(")
+            params = self.parameters(")")
+            result = "void"
+            if self.accept("->") and not self.accept("void"):
+                result = self.value_type()
+            expr = ast.Lambda(token, params, result, self.block())
+        elif self.accept("("):
             expr = self.expression()
             self.expect(")")
         elif self.accept("name"):

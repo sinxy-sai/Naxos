@@ -85,13 +85,14 @@ fn operation(f: Function, op: Op) -> str {
         return "num(" + op.data + ")";
     }
     if k == "copy" { return a; }
+    if k == "capture" { return "getfield(env," + op.data + ")"; }
     if k == "address" { return "num((intptr_t)&fn" + text(f.mod.ids[op.data]) + ")"; }
     if k == "invoke" { return "invoke((V[]){" + a + "})"; }
     if k == "extern" { return external_call(f, op); }
     if k == "call" || k == "record" {
         let mut args = "NULL";
         if len(a) > 0 { args = "(V[]){" + a + "}"; }
-        if k == "call" { return "fn" + text(f.mod.ids[op.data]) + "(" + args + ")"; }
+        if k == "call" { return "fn" + text(f.mod.ids[op.data]) + "(" + args + ",num(0))"; }
         return "record(" + text(len(op.args)) + "," + args + ")";
     }
     if k == "getfield" || k == "setfield" { return k + "(" + a + "," + op.data + ")"; }
@@ -168,13 +169,13 @@ fn emit_c(m: Module) {
     }
     let mut i = 0;
     while i < len(m.queue) {
-        print("static V fn" + text(i) + "(V *);");
+        print("static V fn" + text(i) + "(V *,V);");
         i = i + 1;
     }
     i = 0;
     while i < len(m.queue) {
         let f = m.queue[i];
-        print("static V fn" + text(i) + "(V *args) {");
+        print("static V fn" + text(i) + "(V *args,V env) {");
         write("static const char file[] = \"");
         for c in m.paths[f.decl.value] { write(byte_escape(c)); }
         print("\";");

@@ -152,3 +152,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 模式匹配与解构。见语法手册与 tests/test_features.py。
 - Option、Result 和可恢复读取。见语法手册与 tests/test_features.py。
 - 函数值与高阶函数。见语法手册与 tests/test_features.py。
+- 匿名函数与闭包。见语法手册与 tests/test_features.py。

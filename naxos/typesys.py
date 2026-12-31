@@ -47,6 +47,7 @@ def infer(pattern, actual, names, bindings):
 
 class Types:
     def __init__(self):
+        self.captures = {}
         self.params = {}
         self.payloads = {}
         self.records: dict[str, list[tuple[Token, str]]] = {}

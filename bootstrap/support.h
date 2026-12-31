@@ -56,7 +56,7 @@ static _Noreturn void fail(const char *reason) {
 #define RETURN(EXPR) do { V result = (EXPR); nx_leave(); --depth; return result; } while (0)
 #define ENTRY(FN) int main(int argc, char **argv) { \
     nargs = argc - 1; arguments = argv + 1; \
-    V status = FN(NULL); nx_release(); return status.i & 255; \
+    V status = FN(NULL, num(0)); nx_release(); return status.i & 255; \
 }
 #define STR(S) ((V){ .p = (void *)(S), .n = sizeof(S) - 1 })
 static V num(int64_t x) { return (V){.i = x}; }
@@ -85,8 +85,8 @@ static V record(int64_t count, V *fields) {
 }
 static V getfield(V x, int i) { return ((V *)x.p)[i]; }
 static V invoke(V *args) {
-    V (*target)(V *) = (V (*)(V *))(intptr_t)getfield(args[0], 0).i;
-    return target(args + 1);
+    V (*target)(V *, V) = (V (*)(V *, V))(intptr_t)getfield(args[0], 0).i;
+    return target(args + 1, args[0]);
 }
 static void setfield(V x, V value, int i) { ((V *)x.p)[i] = value; }
 
