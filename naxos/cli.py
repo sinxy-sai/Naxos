@@ -50,7 +50,7 @@ def arguments() -> argparse.ArgumentParser:
     build = commands.add_parser("build", help="link a native executable (AOT)")
     build.add_argument("--incremental", action="store_true", help="reuse unchanged executable")
     emit = commands.add_parser("emit", help="inspect bytecode or LLVM output")
-    emit.add_argument("--kind", choices=("bytecode", "llvm", "asm", "obj"), default="bytecode")
+    emit.add_argument("--kind", choices=("bytecode", "ssa", "llvm", "asm", "obj"), default="bytecode")
     for cmd in (check, run, build, emit, lock, test):
         cmd.add_argument("--bootstrap", type=Path, metavar="COMPILER",
                          help="use a trusted self-hosted compiler for typed bytecode")
@@ -224,7 +224,9 @@ def dispatch(args) -> int:
         return 0
     if args.kind == "obj" and output is None:
         raise ValueError("emit --kind obj requires -o FILE")
-    data = (program.listing(args.debug).encode() if args.kind == "bytecode"
+    from . import ssa
+    data = (ssa.listing(program).encode() if args.kind == "ssa"
+            else program.listing(args.debug).encode() if args.kind == "bytecode"
             else native(program, args.O, args.debug).emit(args.kind))
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)

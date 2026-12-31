@@ -438,3 +438,7 @@ std/filesystem.nax 使用可选 host 库，支持 r、w、a、r+，显式 close�
 ### 远程依赖与版本约束
 
 naxos pkg add util https://example.org/util.git --version ^1.2.3 选择最新兼容的稳定标签并在 naxos.json 固定提交。支持精确版本、^、~、* 和 file URI。pkg fetch 恢复固定版本，pkg update 重新求解直接依赖。仅导出普通 .nax 源文件，编译离线进行。导入图仍可通过 pkg lock 和 --locked 验证。
+
+### SSA 与数据流分析
+
+emit --kind ssa 输出带类型的 SSA、基本块边及活跃寄存器。先移除不可达块，按不动点求支配与活跃信息，在多前驱块为活跃输入添加 φ，再补齐回边。允许冗余 φ。-O0 可查看常量折叠前的版本。
