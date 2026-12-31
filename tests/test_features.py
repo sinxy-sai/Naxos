@@ -311,3 +311,14 @@ class FeatureTests(unittest.TestCase):
         """, b"hello\n42\n1\n")
         self.reject("fn main(){let (x,y)=1;}", "fn main(){let (x,y)=(1,2,3);}",
                     "fn main(){let a=1; (a,_)=(2,3);}")
+
+    def test_sequences(self):
+        self.compare("""
+            fn main(){
+                let v=[1,2,3];
+                let w=v[1..3]; w[0]=7;
+                for i,x in w { print(i+x); }
+                print(v[1]); print("abc"[0..2]); print(len(ints(2)[1..1]));
+            }
+        """, b"7\n4\n2\nab\n0\n")
+        self.reject("fn main(){let v=[1,true];}", "fn main(){let v=[2]; let x=v[false..1];}")

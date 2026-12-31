@@ -142,7 +142,7 @@ fn operation(f: Function, op: Op) -> str {
 fn instruction(f: Function, op: Op) {
     let k = op.code;
     // Update before potentially failing operations, including calls (depth limit).
-    if k == "key_at" || k == "invoke" || k == "call" || k == "/" || k == "%" || k == "load" || k == "store" ||
+    if k == "bounds" || k == "key_at" || k == "invoke" || k == "call" || k == "/" || k == "%" || k == "load" || k == "store" ||
        k == "read_into" || k == "record" || k == "container" || k == "concat" || builtin(k) {
         write("site(file," + text(op.tok.line) + "," + text(op.tok.column) + "); ");
     }

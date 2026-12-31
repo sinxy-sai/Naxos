@@ -66,6 +66,7 @@ class Lambda(Node):
 @dataclass
 class TupleExpr(Node):
     items: list[Expr]
+    vector: bool = False
 
 
 Expr = TupleExpr | Lambda | Try | Literal | Name | Unary | Binary | Call | Index | Member
@@ -109,6 +110,7 @@ class For(Node):
     source: Expr
     stop: Expr | None
     body: list[Stmt]
+    index: Token | None = None
 
 
 @dataclass

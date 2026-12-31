@@ -475,6 +475,9 @@ class FunctionEmitter:
                 if op == "load":
                     return b.load(addr)
                 b.store(values[2], addr)
+            case "bounds":
+                self.guard(inst, b.or_(b.icmp_unsigned(">", x, y), b.icmp_unsigned(">", y, values[2])),
+                           "slice out of bounds")
             case "slice":
                 ptr, size = self.unpack(x)
                 end = values[2]

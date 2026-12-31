@@ -386,3 +386,7 @@ check、run、emit、build、test、pkg lock 均接受 `--bootstrap COMPILER`。
 ### 元组、多返回值与解构
 
 元组类型写作 (int,str)，函数可返回 (n,s)。let (a,b) = pair() 顺序解构，_ 跳过字段。对已有可变变量写 (a,b) = (b,a) 即可交换，右侧只求值一次。
+
+### 数组字面量、切片和带索引遍历
+
+[1,2,3] 推断为 vec[int]，空向量继续用 vec[T]()。v[lo..hi] 使用半开区间，对向量与定长数组返回浅拷贝，对字符串按字节切片。for i,x in v 同时取得下标与元素。
