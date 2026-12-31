@@ -56,6 +56,14 @@ def compile_project(project: Project) -> Program:
             types.define(item)
         except Diagnostic as exc:
             project.report(exc)
+    for item in project.types:
+        if isinstance(item, ast.Enum):
+            for variant, fields in zip(item.variants, item.payloads):
+                try:
+                    for field in fields:
+                        types.validate(variant, field, [t.text for t in item.generics])
+                except Diagnostic as exc:
+                    project.report(exc)
     for name, fields in types.records.items():
         for token, typ in fields:
             try:
@@ -86,7 +94,7 @@ def compile_project(project: Project) -> Program:
             project.report(exc)
     externals = {name: ([typ for _, typ in fn.params], fn.result)
                  for name, fn in types.functions.items() if fn.external}
-    return Program(project.path, functions, set(types.enums), externals)
+    return Program(project.path, functions, {k for k in types.enums if not types.boxed(k)}, externals)
 
 
 class Lowerer:
@@ -285,9 +293,11 @@ class Lowerer:
         for jump in loop.breaks:
             jump.data = len(self.code)
 
-    def member(self, expr: ast.Member) -> tuple[int, int, str]:
+    def member(self, expr: ast.Member, read=False) -> tuple[int, int, str]:
         base = self.expression(expr.base)
         typ = self.types[base]
+        if read and self.context.boxed(typ) and expr.token.text == "tag":
+            return base, 0, "int"
         for i, (name, field) in enumerate(self.context.fields(typ)):
             if name.text == expr.token.text:
                 return base, i, field
@@ -322,12 +332,8 @@ class Lowerer:
             return self.value(t, "load", typ, base, index)
         if isinstance(expr, ast.Member):
             if isinstance(expr.base, ast.Name) and parts(expr.base.token.text)[0] in self.context.enums:
-                name = self.resolve(t, expr.base.token.text)
-                variants = self.context.enums[name]
-                if t.text not in variants:
-                    raise Diagnostic(t, f"unknown variant '{t.text}' on {name}")
-                return self.value(t, "const", name, data=variants.index(t.text))
-            base, field, typ = self.member(expr)
+                return self.variant(t, expr.base, [])
+            base, field, typ = self.member(expr, read=True)
             return self.value(t, "getfield", typ, base, data=field)
         if isinstance(expr, ast.Unary):
             if t.kind == "-" and isinstance(expr.operand, ast.Literal) and type(expr.operand.value) is int and expr.operand.value == 2**63:
@@ -360,6 +366,8 @@ class Lowerer:
 
     def operation(self, t: Token, op: str, left: int, right: int) -> int:
         if op in ("==", "!="):
+            if self.context.boxed(self.types[left]):
+                raise Diagnostic(t, "cannot compare data enums")
             self.expect_type(t, left, "int", "bool", "str", "float", *self.context.enums)
             self.expect_type(t, right, self.types[left])
             return self.value(t, op, "bool", left, right)
@@ -372,9 +380,31 @@ class Lowerer:
         typ = "bool" if op in ("<", "<=", ">", ">=") else number
         return self.value(t, op, typ, left, right)
 
+    def variant(self, t, base, args):
+        if not isinstance(base, ast.Name) or parts(base.token.text)[0] not in self.context.enums:
+            raise Diagnostic(t, "expected an enum")
+        typ = self.resolve(t, base.token.text)
+        variants = self.context.enums[typ]
+        if t.text not in variants:
+            raise Diagnostic(t, f"unknown variant '{t.text}' on {typ}")
+        index = variants.index(t.text)
+        fields = self.context.payload(typ, index)
+        if len(args) != len(fields):
+            raise Diagnostic(t, "wrong variant argument count")
+        if not self.context.boxed(typ):
+            return self.value(t, "const", typ, data=index)
+        values = [self.value(t, "const", "int", data=index)]
+        for arg, field in zip(args, fields):
+            r = self.expression(arg)
+            self.expect_type(t, r, field)
+            values.append(r)
+        return self.value(t, "record", typ, *values)
+
     def call(self, expr: ast.Call) -> int | None:
         t = expr.token
         name = t.text
+        if expr.receiver:
+            return self.variant(t, expr.receiver, expr.args)
         if expr.element:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")

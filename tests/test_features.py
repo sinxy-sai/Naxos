@@ -59,3 +59,18 @@ class FeatureTests(unittest.TestCase):
         self.reject("struct B<T> { a:T } fn main(){ let b = B::<bool>(1); }",
                     "enum E<T>{ A } fn main(){ print(E::<int>.A == E::<str>.A); }",
                     "struct B<T>{ a:T } fn main(){ let b: B = B(1); }")
+
+    def test_payload(self):
+        self.compare("""
+            enum Event<T> { End, Value(T, str) }
+            fn main() {
+                let list = vec[Event<int>]();
+                push(list, Event::<int>.Value(3, "a" + "b"));
+                collect();
+                print(list[0].tag);
+                print(Event::<int>.End.tag);
+            }
+        """, b"1\n0\n")
+        self.reject("enum E { V(int) } fn main(){ let e = E.V(false); }",
+                    "enum E { V(int) } fn main(){ let e = E.V; }",
+                    "enum E { V(int) } fn main(){ let e = E.V(1); e.tag = 3; }")

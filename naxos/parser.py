@@ -53,11 +53,20 @@ class Parser:
                     name = self.expect("name")
                     generics = self.generics()
                     self.expect("{")
-                    variants = [self.expect("name")]
-                    while self.accept(","):
+                    variants, payloads = [], []
+                    while True:
                         variants.append(self.expect("name"))
+                        fields = []
+                        if self.accept("("):
+                            fields.append(self.value_type())
+                            while self.accept(","):
+                                fields.append(self.value_type())
+                            self.expect(")")
+                        payloads.append(fields)
+                        if not self.accept(","):
+                            break
                     self.expect("}")
-                    items.append(ast.Enum(name, variants, generics))
+                    items.append(ast.Enum(name, variants, payloads, generics))
                 elif self.accept("import"):
                     token = self.expect("string")
                     self.expect(";")
@@ -240,7 +249,17 @@ class Parser:
             raise Diagnostic(token, "expected an expression")
         while self.token.kind in ("[", "."):
             if self.accept("."):
-                expr = ast.Member(self.expect("name"), expr)
+                field = self.expect("name")
+                if self.accept("("):
+                    args = []
+                    if self.token.kind != ")":
+                        args.append(self.expression())
+                        while self.accept(","):
+                            args.append(self.expression())
+                    self.expect(")")
+                    expr = ast.Call(field, args, receiver=expr)
+                else:
+                    expr = ast.Member(field, expr)
                 continue
             bracket = self.take()
             expr = ast.Index(bracket, expr, self.expression())
