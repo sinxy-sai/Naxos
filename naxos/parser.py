@@ -34,6 +34,11 @@ class Parser:
         return True
 
     def expect(self, kind: str) -> Token:
+        # Only a type delimiter can consume the first half of >=.
+        if kind == ">" and self.token.kind == ">=":
+            t = self.token
+            self.tokens[self.pos] = replace(t, kind="=", text="=", column=t.column + 1)
+            return replace(t, kind=">", text=">")
         if self.token.kind != kind:
             actual = repr(self.token.text) if self.token.text else "end of file"
             expected = "an identifier" if kind == "name" else repr(kind)

@@ -278,3 +278,10 @@ class FeatureTests(unittest.TestCase):
         first = invoke(*args, self.seed)
         self.assertEqual(first[0], 0, first[2])
         self.assertEqual(first, invoke(*args, compiler))
+
+    def test_generic_checks(self):
+        self.compare("""
+            fn main(){let v:Option<int>=Option::<int>.Some(1); print(v.tag>=0);}
+        """, b"true\n")
+        self.reject("fn bad<T>(x:T)->int { return missing; } fn main(){}",
+                    "fn f<T>(x:T){ if true {let y=x;} print(y); } fn main(){}")
