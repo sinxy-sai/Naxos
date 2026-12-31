@@ -92,9 +92,14 @@ class Fault(Exception):
 
 
 def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO,
-            argv=(), externals=None) -> int:
+            argv=(), externals=None, *, session=None) -> int:
     stack = [Frame.enter(program.functions["main"], [], None)]
     used = 0
+    if session is not None:
+        stack[0].pc = session.get("pc", 0)
+        saved = session.get("registers", [])
+        stack[0].registers[:len(saved)] = saved
+        used = live_bytes(stack)
 
     def grow(obj, stride):
         n = len(obj)
@@ -189,6 +194,8 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                 case "ret":
                     stack.pop()
                     if not stack:
+                        if session is not None:
+                            session.update(pc=frame.pc - 1, registers=frame.registers)
                         return (a or 0) & 255
                     if frame.destination is not None:
                         stack[-1].registers[frame.destination] = a

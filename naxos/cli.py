@@ -21,6 +21,11 @@ def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="naxos", description="Naxos language tools")
     parser.add_argument("--version", action="version", version=f"Naxos {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    fmt = commands.add_parser("fmt", help="format a source file or directory")
+    fmt.add_argument("source", type=Path)
+    fmt.add_argument("--check", action="store_true", help="report files without changing them")
+    commands.add_parser("repl", help="start an interactive VM session")
+    commands.add_parser("lsp", help="serve Language Server Protocol over stdio")
     pkg = commands.add_parser("pkg", help="manage local dependencies in naxos.json")
     actions = pkg.add_subparsers(dest="action", required=True)
     actions.add_parser("init")
@@ -102,6 +107,15 @@ def run_tests(path, mode, compiler=None):
 
 
 def dispatch(args) -> int:
+    if args.command == "fmt":
+        from .formatter import format_files
+        return format_files(args.source, args.check)
+    if args.command == "lsp":
+        from .lsp import serve
+        return serve(sys.stdin.buffer, sys.stdout.buffer)
+    if args.command == "repl":
+        from .repl import repl
+        return repl()
     if args.command == "test":
         return run_tests(args.source, args.mode, args.bootstrap)
     if args.command == "pkg" and args.action != "lock":

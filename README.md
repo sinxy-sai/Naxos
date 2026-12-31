@@ -92,6 +92,18 @@ python -m naxos build bootstrap/compiler.nax -O1 -o build/gen1
 
 Linux x86-64 上安装 Clang 后，执行 `bootstrap/verify.sh build/gen1`，用 Naxos 编译器连续编译自身，对照第二、三代的 LLVM IR 和样例结果。详见[自举步骤与边界](bootstrap/README.md)、[内核架构](docs/architecture.md)和[实现记录](docs/requirements.md)。
 
+## 开发版语言与工具
+
+[语法手册第 13 节](docs/syntax.md#13-泛型数据类型)介绍泛型数据类型、模式匹配、错误传播、函数值与闭包、方法与接口、模块别名和标准库。开发版还提供以下工具。
+
+| 命令 | 用法 |
+| --- | --- |
+| python -m naxos fmt --check examples | 检查格式，移除 --check 后写入文件 |
+| python -m naxos repl | 交互式运行表达式、声明和语句 |
+| python -m naxos test tests_dir | 发现并运行目录内的 Naxos 测试 |
+| python -m naxos lsp | 从编辑器以标准输入输出协议启动语言服务器 |
+| python -m naxos run examples/types.nax --bootstrap build/gen1 --mode jit | 使用自举前端和 LLVM JIT |
+
 ## 测试与贡献
 
 ```sh

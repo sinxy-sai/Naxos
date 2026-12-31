@@ -143,7 +143,7 @@ class VMTests(unittest.TestCase):
             "README.md": ["你好，Naxos!\n42\n"],
             "docs/syntax.md": [
                 "sum = 45\n", "inner\n4\n3\n", "negative\nzero\npositive\n",
-                "5\n65\n你\nfalse\n", "0\n42\n", "3\n",
+                "5\n65\n你\nfalse\n", "0\n42\n", "3\n", "42\n",
             ],
         }
         for path, outputs in expected.items():
