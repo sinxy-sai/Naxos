@@ -168,3 +168,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 固定位宽数值。见语法手册与 tests/test_features.py。
 - 泛型方法与组合约束。见语法手册与 tests/test_features.py。
 - 匹配守卫和闭包连用。见语法手册与 tests/test_features.py。
+- 自定义键与集合。见语法手册与 tests/test_features.py。

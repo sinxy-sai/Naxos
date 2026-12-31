@@ -378,3 +378,29 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"9\n5\n4\n")
         self.reject("fn main(){match 1 {1=>{}}}", "fn main(){print(2(1));}")
+
+    def test_sets(self):
+        self.compare("""
+            import "std/collections.nax" as c;
+            struct Key { id:int }
+            fn eq(a:Key,b:Key)->bool { return a.id==b.id; }
+            fn main(){
+                let m = c::Map(vec[Key](), vec[str](), eq);
+                m.put(Key(1),"a");
+                m.put(Key(2),"b");
+                print(m.put(Key(2),"c"));
+                print(m.remove(Key(1)));
+                match m.get(Key(2)) { Some(v)=>{print(v);} None=>{} }
+                let s = c::set_of(eq);
+                s.insert(Key(3));
+                print(s.insert(Key(3)));
+                let t = c::set_of(eq);
+                t.insert(Key(4));
+                print(len(s.union(t).items));
+                print(len(s.intersection(t).items));
+                let q = c::Queue(vec[int](),vec[int]());
+                q.enqueue(2);
+                q.enqueue(3);
+                match q.dequeue() { Some(n)=>{print(n);} None=>{} }
+            }
+        """, b"false\ntrue\nc\nfalse\n2\n0\n2\n")
