@@ -113,7 +113,10 @@ def dispatch(args) -> int:
         from importlib.resources import as_file, files
         from .native import linker
         with as_file(files("naxos").joinpath("host.c")) as src:
-            return subprocess.call([linker(), "-std=c11", "-shared", "-O2", "-fPIC",
+            # Windows loads explicit DLLs without searching the compiler's PATH.
+            # Link MinGW TLS support into the library so ctypes needs no sidecars.
+            flags = ["-static", "-static-libgcc"] if os.name == "nt" else []
+            return subprocess.call([linker(), "-std=c11", "-shared", *flags, "-O2", "-fPIC",
                                     str(src), "-o", str(args.output)])
     if args.command == "fmt":
         from .formatter import format_files
