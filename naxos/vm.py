@@ -104,7 +104,7 @@ class Fault(Exception):
 
 
 def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryIO,
-            argv=(), externals=None, *, session=None) -> int:
+            argv=(), externals=None, *, session=None, debugger=None) -> int:
     stack = [Frame.enter(program.functions["main"], [], None)]
     used = 0
     cache = {} if session is None else None
@@ -133,6 +133,8 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
     while True:
         try:
             frame = stack[-1]
+            if debugger is not None:
+                debugger(stack)
             inst = frame.fn.code[frame.pc]
             frame.pc += 1
             regs = frame.registers

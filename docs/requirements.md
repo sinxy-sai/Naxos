@@ -182,3 +182,4 @@ R09 的实现见[自举指南](../bootstrap/README.md)。`tests/test_bootstrap.p
 - 独立字节码 NXB v1。见语法手册与 tests/test_features.py。
 - 独立自举与跨目标生成。见语法手册与 tests/test_features.py。
 - 静态检查、API 文档和编辑器。见语法手册与 tests/test_features.py。
+- VS Code 与虚拟机调试。见语法手册与 tests/test_features.py。

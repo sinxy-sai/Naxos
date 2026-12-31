@@ -1,6 +1,6 @@
 """Typed register bytecode shared by the VM and the LLVM lowering pass."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .lexer import Token
 
@@ -42,6 +42,7 @@ class Function:
     types: list[str]
     code: list[Instruction]
     token: Token
+    locals: list[tuple[str, int]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

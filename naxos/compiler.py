@@ -167,6 +167,7 @@ class Lowerer:
         self.loops: list[Loop] = []
         self.types: list[str] = []
         self.code: list[Instruction] = []
+        self.locals = []
 
     def resolve(self, t: Token, typ: str) -> str:
         typ = substitute(typ, self.actual)
@@ -183,7 +184,7 @@ class Lowerer:
             if self.fn.result != "void":
                 raise Diagnostic(self.fn.token, f"not all paths return {self.fn.result}")
             self.emit(self.fn.token, "ret")
-        return Function(key, len(self.fn.params), self.fn.result, self.types, self.code, self.fn.token)
+        return Function(key, len(self.fn.params), self.fn.result, self.types, self.code, self.fn.token, self.locals)
 
     def register(self, typ: str) -> int:
         self.types.append(typ)
@@ -195,6 +196,7 @@ class Lowerer:
             raise Diagnostic(name, f"duplicate binding '{name.text}'")
         reg = self.register(typ)
         scope[name.text] = Binding(reg, mutable)
+        self.locals.append((name.text, reg))
         return reg
 
     def lookup(self, name: Token, optional=False) -> Binding | None:

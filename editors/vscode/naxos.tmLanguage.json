@@ -1,0 +1,41 @@
+{
+  "scopeName": "source.naxos",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.naxos",
+      "match": "//.*$"
+    },
+    {
+      "name": "comment.block.naxos",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "string.quoted.double.naxos",
+      "begin": "f?\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "match": "\\\\.",
+          "name": "constant.character.escape.naxos"
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single.naxos",
+      "match": "'(\\\\.|[^'])'"
+    },
+    {
+      "name": "keyword.control.naxos",
+      "match": "\\b(fn|if|else|for|in|while|return|break|continue|pub|impl|trait|match|let|mut|enum|struct|import|const|type|async|await)\\b"
+    },
+    {
+      "name": "storage.type.naxos",
+      "match": "\\b(int|str|bool|char|float|vec|map|void|[iu](8|16|32|64)|f(32|64))\\b"
+    },
+    {
+      "name": "constant.numeric.naxos",
+      "match": "\\b(0[xX][a-fA-F0-9]+|\\d+(\\.\\d+)?)\\b"
+    }
+  ]
+}

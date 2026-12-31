@@ -117,3 +117,25 @@ x
         self.assertEqual(len(refs),1)
         edit = server.handle("textDocument/rename",{**at,"newName":"total"})
         self.assertEqual(len(edit["changes"][doc["uri"]]),2)
+
+    def test_debugger(self):
+        from naxos.debugger import Adapter
+        with TemporaryDirectory() as folder:
+            file = Path(folder)/"debug.nax"
+            file.write_text("fn main(){\nlet n=42;\nprint(n);\n}")
+            stream = io.BytesIO()
+            server = Adapter(stream)
+            def request(command, **args):
+                server.handle(dict(seq=1,command=command,arguments=args))
+            request("initialize")
+            request("launch",program=str(file))
+            request("setBreakpoints",source={"path":str(file)},breakpoints=[{"line":3}])
+            request("configurationDone")
+            self.assertTrue(server.paused.wait(5))
+            request("stackTrace")
+            request("variables",variablesReference=1)
+            request("continue")
+            server.worker.join(5)
+            output = stream.getvalue()
+            for snippet in (b'"reason": "breakpoint"', b'"value": "42"', b'"event": "terminated"'):
+                self.assertIn(snippet, output)
