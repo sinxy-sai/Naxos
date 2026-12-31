@@ -46,7 +46,7 @@ def decode(rows):
         token = Token("row", "", int(row), int(column), path)
         dst = None if dst == "-1" else int(dst)
         args = tuple(map(int, args.split(","))) if args else ()
-        if op in BRANCHES or op in ("getfield", "setfield"):
+        if op in BRANCHES or op in ("getfield", "setfield", "capture"):
             data = int(data)
         elif op == "const":
             typ = fn.types[dst]

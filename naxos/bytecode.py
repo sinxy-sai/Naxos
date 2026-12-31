@@ -25,7 +25,7 @@ class Instruction:
         operands = [f"r{i}" for i in self.args]
         if self.op in ("call", "extern", "address"):
             operands.insert(0, self.data)
-        elif self.op in ("getfield", "setfield"):
+        elif self.op in ("getfield", "setfield", "capture"):
             operands.append(str(self.data))
         elif self.op in BRANCHES:
             operands.append(f"@{self.data}")

@@ -56,7 +56,14 @@ class Try(Node):
     operand: Expr
 
 
-Expr = Try | Literal | Name | Unary | Binary | Call | Index | Member
+@dataclass
+class Lambda(Node):
+    params: list[tuple[Token, str]]
+    result: str
+    body: list[Stmt]
+
+
+Expr = Lambda | Try | Literal | Name | Unary | Binary | Call | Index | Member
 
 
 @dataclass

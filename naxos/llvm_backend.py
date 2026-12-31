@@ -78,8 +78,8 @@ class Module:
         self.functions = {}
         for fn in program.functions.values():
             params = [self.type_of(typ) for typ in fn.types[:fn.arity]]
-            # The hidden parameter counts active Naxos calls, including main.
-            func = self.declare("nax." + fn.name, self.type_of(fn.result), I32, *params)
+            # Hidden arguments carry active call depth and the closure environment.
+            func = self.declare("nax." + fn.name, self.type_of(fn.result), I32, PTR, *params)
             func.linkage = "internal"
             self.functions[fn.name] = func
         for fn in program.functions.values():
@@ -120,7 +120,7 @@ class Module:
             mode = self.declare("_setmode", I32, I32, I32)
             original = [b.call(mode, [I32(i), I32(0x8000)]) for i in range(3)]
         b.store(I1(0), self.failed)
-        value = b.call(self.functions["main"], [I32(1)])
+        value = b.call(self.functions["main"], [I32(1), PTR(None)])
         status = I32(0) if value.type == VOID else b.and_(b.trunc(value, I32), I32(255))
         b.call(self.ir.globals["nx_release"], [])
         if WINDOWS:
@@ -176,7 +176,7 @@ class FunctionEmitter:
         for addr in self.roots.values():
             self.b.store(PTR(None), addr)
         self.runtime("nx_enter", self.b.bitcast(roots, PTR), I64(len(refs)))
-        for i, param in enumerate(self.func.args[1:]):
+        for i, param in enumerate(self.func.args[2:]):
             self.assign(i, param)
         self.scratch = self.b.alloca(I8, I32(64), name="digits")
         self.abort = self.func.append_basic_block("abort")
@@ -378,6 +378,8 @@ class FunctionEmitter:
                         args.append(b.zext(value, I32) if typ == "bool" else value)
                 raw = self.runtime(data, *args)
                 return b.icmp_unsigned("!=", raw, I32(0)) if result == "bool" else raw
+            case "capture":
+                return self.slot_load(inst, b.gep(self.func.args[1], [I64(data * 24)]))
             case "address":
                 return b.ptrtoint(self.module.functions[data], I64)
             case "call" | "invoke":
@@ -386,13 +388,14 @@ class FunctionEmitter:
                            "call depth limit exceeded")
                 if op == "invoke":
                     ret = VOID if inst.dst is None else self.module.type_of(self.fn.types[inst.dst])
-                    signature = ir.FunctionType(ret, [I32, *(v.type for v in values[1:])])
+                    signature = ir.FunctionType(ret, [I32, PTR, *(v.type for v in values[1:])])
                     address = b.load(b.bitcast(x, I64.as_pointer()))
                     target = b.inttoptr(address, signature.as_pointer())
                     values = values[1:]
                 else:
                     target = self.module.functions[data]
-                result = b.call(target, [b.add(depth, I32(1)), *values])
+                env = x if op == "invoke" else PTR(None)
+                result = b.call(target, [b.add(depth, I32(1)), env, *values])
                 ok = self.func.append_basic_block("resume")
                 b.cbranch(b.load(self.module.failed), self.abort, ok)
                 b.position_at_end(ok)

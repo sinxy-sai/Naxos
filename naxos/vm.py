@@ -28,6 +28,7 @@ class Frame:
     registers: list
     destination: int | None
     pc: int = 0
+    environment: list | None = None
 
     @classmethod
     def enter(cls, fn: Function, args: list, destination: int | None):
@@ -161,6 +162,8 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     result = ffi.invoke(externals[data], program.externals[data], (regs[i] for i in args))
                     if inst.dst is None:
                         continue
+                case "capture":
+                    result = frame.environment[data]
                 case "address":
                     result = data
                 case "call" | "invoke":
@@ -170,7 +173,10 @@ def execute(program: Program, stdin: BinaryIO, stdout: BinaryIO, stderr: BinaryI
                     if op == "invoke":
                         closure = values.pop(0)
                         data = closure[0]
-                    stack.append(Frame.enter(program.functions[data], values, inst.dst))
+                    child = Frame.enter(program.functions[data], values, inst.dst)
+                    if op == "invoke":
+                        child.environment = closure
+                    stack.append(child)
                     continue
                 case "ret":
                     stack.pop()

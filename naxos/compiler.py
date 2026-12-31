@@ -1,6 +1,6 @@
 """Resolve names, check types and lower syntax to typed register bytecode."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 
 from . import ast
 from .bytecode import Function, Instruction, Program
@@ -118,6 +118,9 @@ class Lowerer:
     def compile(self, key: str) -> Function:
         for name, typ in self.fn.params:
             self.bind(name, typ, False)
+        for i, (name, typ) in enumerate(self.context.captures.get(key, []), 1):
+            dst = self.bind(name, typ, False)
+            self.emit(name, "capture", dst=dst, data=i)
         falls_through = self.statements(self.fn.body)
         if falls_through:
             if self.fn.result != "void":
@@ -371,8 +374,43 @@ class Lowerer:
         self.expect_type(expr.token, index, "str" if typ.startswith("map[") else "int")
         return base, index, element(typ) or "int"
 
+    def closure(self, expr):
+        # Lift the body and snapshot the visible bindings it references.
+        used = set()
+
+        def visit(node):
+            if isinstance(node, (ast.Name, ast.Call)):
+                used.add(node.token.text)
+            if isinstance(node, ast.Node):
+                for field in fields(node):
+                    visit(getattr(node, field.name))
+            elif isinstance(node, list):
+                for item in node:
+                    visit(item)
+
+        visit(expr.body)
+        visible = {k: b for scope in self.scopes for k, b in scope.items()}
+        used.difference_update(p.text for p, _ in expr.params)
+        t = expr.token
+        params = [(p, self.resolve(p, typ)) for p, typ in expr.params]
+        result = "void" if expr.result == "void" else self.resolve(t, expr.result)
+        key = f"$lambda{len(self.context.captures)}"
+        captures = []
+        values = [self.value(t, "address", "int", data=key)]
+        for name, binding in visible.items():
+            if name in used:
+                captures.append((replace(t, text=name), self.types[binding.reg]))
+                values.append(binding.reg)
+        self.context.captures[key] = captures
+        fn = ast.Function(replace(t, text=key), params, result, expr.body)
+        self.context.pending.append((key, fn, self.actual))
+        sig = "fn[" + ",".join([result, *(typ for _, typ in params)]) + "]"
+        return self.value(t, "record", sig, *values)
+
     def expression(self, expr: ast.Expr) -> int:
         t = expr.token
+        if isinstance(expr, ast.Lambda):
+            return self.closure(expr)
         if isinstance(expr, ast.Try):
             obj = self.expression(expr.operand)
             kind, fields = parts(self.types[obj])

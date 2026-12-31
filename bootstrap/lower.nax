@@ -640,6 +640,39 @@ fn integer(f: Function, n: Node, negative: bool) -> int {
     return a;
 }
 
+fn references(n: Node, names: map[bool]) {
+    if n.tag == "name" || n.tag == "call" { names[n.value] = true; }
+    for item in n.kids { references(item, names); }
+}
+
+fn lift(f: Function, n: Node) -> int {
+    let m = f.mod;
+    let key = "$lambda" + text(len(m.queue));
+    let d = node(n.tok, "fn", key);
+    child(d, node(n.tok, "generics", ""));
+    for item in n.kids { child(d, item); }
+    let captures = node(n.tok, "captures", "");
+    child(d, captures);
+    m.paths[key] = m.paths[f.decl.value];
+    let target = enqueue(m, d, key, f.actual);
+    let mut sig = "fn[" + target.result;
+    let used = map[bool]();
+    references(d.kids[3], used);
+    for param in d.kids[1].kids {
+        used[param.value] = false;
+        sig += "," + resolve_type(f, param.kids[0].value);
+    }
+    let args = one(produce(f, n, "address", "int", vec[int](), key));
+    for item in f.locals {
+        if has(used, item.name) && used[item.name] && local_reg(f, item.name) == item.reg {
+            let name = node(n.tok, "name", item.name);
+            child(captures, child(name, node(n.tok, "type", typ(f, item.reg))));
+            push(args, item.reg);
+        }
+    }
+    return produce(f, n, "record", sig + "]", args, "");
+}
+
 fn value(f: Function, n: Node) -> int {
     if f.mod.bad { return -1; }
     let k = n.tag;
@@ -656,6 +689,7 @@ fn value(f: Function, n: Node) -> int {
         }
         return lookup(f, n, false);
     }
+    if k == "lambda" { return lift(f, n); }
     if k == "try" {
         let obj = value(f, n.kids[0]);
         let t = typ(f, obj);
@@ -904,6 +938,14 @@ fn lower_function(f: Function) {
         if !known(f.mod, t) { reject(f, param, "unknown parameter type"); }
         bind(f, param, 0, t, false);
         i = i + 1;
+    }
+    if len(d.kids) == 5 {
+        let captures = d.kids[4].kids;
+        for j in 0..len(captures) {
+            let item = captures[j];
+            let dst = bind(f, item, 0, item.kids[0].value, false);
+            emit(f, item, "capture", dst, vec[int](), text(j + 1));
+        }
     }
     if f.result != "void" && !known(f.mod, f.result) { reject(f, d, "unknown return type"); }
     if lower_block(f, d.kids[3], 0) {

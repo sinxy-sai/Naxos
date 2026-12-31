@@ -120,3 +120,21 @@ class FeatureTests(unittest.TestCase):
         """, b"42\n")
         self.reject("fn f(n:int){} fn main(){ let g = f; g(true); }",
                     "fn f(){} fn main(){ let g:fn()->int = f; }")
+
+    def test_closure(self):
+        self.compare("""
+            fn build(x:str)->fn(str)->str {
+                let prefix = x+"!";
+                return fn(y:str)->str { return prefix+y; };
+            }
+            fn main(){
+                let f = build("nax");
+                collect();
+                print(f("os"));
+                let mut n = 4;
+                let plus = fn(x:int)->int {return n+x;};
+                n = 6;
+                print(plus(2));
+            }
+        """, b"nax!os\n6\n")
+        self.reject("fn main(){ let mut n = 0; let f = fn(){ n += 1; }; }")
