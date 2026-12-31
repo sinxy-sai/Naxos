@@ -6,7 +6,7 @@ struct Op { tok: Tok, code: str, dst: int, args: vec[int], data: str }
 struct Local { name: str, reg: int, writable: bool }
 struct Loop { start: int, exits: vec[Op] }
 struct Module {
-    exports: map[map[str]], files: map[str], active: map[bool], paths: map[str], decls: map[Node],
+    routes: map[str], exports: map[map[str]], files: map[str], active: map[bool], paths: map[str], decls: map[Node],
     declarations: vec[Node], ids: map[int], queue: vec[Function], bad: bool
 }
 struct Function {
@@ -165,9 +165,11 @@ fn scoped_tokens(m: Module, path: str, tokens: vec[Tok], isolated: bool) -> vec[
             let raw = tokens[i+1].raw;
             let file = slice(raw, 1, len(raw)-1);
             let mut other = normalize_path(slice(path, 0, slash) + file);
-            if starts(file, "std/") && !contains(slice(file, 4, len(file)), 47) { other = "naxos/" + file; }
-            if has(aliases, alias) || starts(file, "/") || starts(file, "@") || len(file) < 5 ||
-               slice(file, len(file)-4, len(file)) != ".nax" {
+            let route = path + ":" + text(tokens[i+1].start);
+            if has(m.routes, route) { other = m.routes[route]; }
+            else if starts(file, "std/") && !contains(slice(file, 4, len(file)), 47) { other = "naxos/" + file; }
+            if has(aliases, alias) || (!has(m.routes, route) && (starts(file, "/") || starts(file, "@") ||
+               len(file) < 5 || slice(file, len(file)-4, len(file)) != ".nax")) {
                 problem(m, path, where, "invalid module alias or path");
                 return out;
             }
@@ -226,9 +228,11 @@ fn load_module(m: Module, path: str, entry: bool, isolated: bool) {
         let name = d.value;
         if d.tag == "import" {
             let file = slice(name, 1, len(name) - 1);
-            let other = normalize_path(slice(path, 0, slash) + file);
-            if starts(file, "/") || starts(file, "@") || len(file) < 5 ||
-               slice(file, len(file) - 4, len(file)) != ".nax" {
+            let mut other = normalize_path(slice(path, 0, slash) + file);
+            let route = path + ":" + text(d.tok.start);
+            if has(m.routes, route) { other = m.routes[route]; }
+            if !has(m.routes, route) && (starts(file, "/") || starts(file, "@") || len(file) < 5 ||
+               slice(file, len(file) - 4, len(file)) != ".nax") {
                 problem(m, path, d, "expected relative .nax file");
             } else if has(m.active, other) && m.active[other] {
                 problem(m, path, d, "cyclic import");
@@ -1113,7 +1117,25 @@ fn lower_function(f: Function) {
 }
 
 fn compile(path: str) -> Module {
-    let m = Module(map[map[str]](), map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
+    let m = Module(map[str](), map[map[str]](), map[str](), map[bool](), map[str](), map[Node](), vec[Node](), map[int](), vec[Function](), false);
+    // The optional driver supplies canonical edges without modifying source bytes.
+    if argc() == 3 && arg(0) == "bridge" {
+        let graph = read_file(arg(2));
+        let mut first = 0;
+        let mut split = 0;
+        for i in 0..len(graph) {
+            if graph[i] == 9 { split = i; }
+            if graph[i] == 10 {
+                if split <= first || split >= i {
+                    print("invalid import graph");
+                    m.bad = true;
+                    return m;
+                }
+                m.routes[slice(graph, first, split)] = slice(graph, split+1, i);
+                first = i+1;
+            }
+        }
+    }
     let core = parse("enum Option<T>{Some(T),None} enum Result<T,E>{Ok(T),Err(E)}");
     for d in core.kids { m.decls[d.value] = d; }
     load_module(m, normalize_path(path), true, false);
@@ -1144,7 +1166,21 @@ fn byte_escape(c: int) -> str {
 }
 
 // Each row ends with the literal or jump target so raw tabs are preserved.
+fn enum_layout(m: Module, t: str) {
+    let name = head(t);
+    if has(m.decls, name) && m.decls[name].tag == "enum" && !boxed(m.decls[name]) {
+        print("enum\t" + t);
+    }
+}
+
 fn bytecode(m: Module) {
+    if arg(0) == "bridge" {
+        print("naxos\t1");
+        for fn_item in m.queue {
+            enum_layout(m, fn_item.result);
+            for t in fn_item.types { enum_layout(m, t); }
+        }
+    }
     for d in m.declarations {
         if d.tag == "extern" {
             write("foreign\t" + d.value + "\t" + d.kids[2].value);
@@ -1158,6 +1194,9 @@ fn bytecode(m: Module) {
         write("source\t");
         for c in m.paths[f.decl.value] { write(byte_escape(c)); }
         print("");
+        if arg(0) == "bridge" {
+            print("location\t" + text(f.decl.tok.line) + "\t" + text(f.decl.tok.column));
+        }
         write("fn\t" + f.name + "\t" + text(len(f.decl.kids[1].kids)) + "\t" + f.result);
         let mut j = 0;
         while j < len(f.types) {

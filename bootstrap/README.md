@@ -30,6 +30,18 @@ build/types
 3. `bytecode` 模式输出制表符分隔的行。每个函数前的 `source` 行用十六进制字节转义保存文件路径。函数头依次为 `fn`、名字、参数个数、返回类型和各寄存器类型。指令行为操作码、目标寄存器（无目标时为 -1）、逗号分隔的源寄存器、行号、列号和附加数据。字符串保留字面量拼写。该格式供测试使用，[测试适配器](../tests/test_bootstrap.py) 将它读入已有的寄存器 VM，并与 Python 前端的执行结果核对。
 4. [emit.nax](emit.nax) 从同一份指令生成 C11 代码。每个指令地址对应一个标签，按寄存器类型选择操作。[support.h](support.h) 负责值布局、影子栈与宿主调用。[build.sh](build.sh) 通过 Clang 导出 LLVM IR，再编译并链接共享的 [runtime.ll](../naxos/runtime.ll)。用 `build/gen1 c 文件.nax` 可查看 C 中间代码。
 
+## 使用共享工具入口
+
+第一代及后续代都可用于生成带布局和源码位置的寄存器指令。使用共享 LLVM 后端时可直接编译下一代，无需生成中间 C 源码。编译器是受信任的可执行文件。以下命令在仓库根目录运行。
+
+```sh
+python -m naxos build bootstrap/compiler.nax --bootstrap build/gen1 -O1 -o build/gen2-llvm
+python -m naxos run examples/types.nax --mode jit --bootstrap build/gen1
+python -m naxos build examples/types.nax -g --incremental --bootstrap build/gen1
+```
+
+共享驱动准备统一换行的源文件、导入图和本地包路径。根据导入字符串的原始字节位置传递依赖关系，保留诊断列。自举编译器独立完成语法、类型检查和寄存器指令生成，驱动消费版本化的内部指令流，提供 VM、LLVM JIT 和 AOT。check 在编译器拒绝输入后调用 Python 前端补充诊断。直接调用独立编译器时仍适用下方限制。
+
 ## 边界
 
 这是能重编译自身的实验性 AOT 编译器。它实现自举所需的语言和示例，默认 `python -m naxos` 仍是完整的工具入口。

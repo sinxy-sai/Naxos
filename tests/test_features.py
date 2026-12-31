@@ -245,3 +245,36 @@ class FeatureTests(unittest.TestCase):
         dep.write_text("fn answer()->int { return 3; }")
         self.assertNotIn(b"reuse ", invoke(*args)[1])
         self.assertEqual(subprocess.check_output([exe]), b"3\n")
+
+    def test_bootstrap_driver(self):
+        import json
+        pkg = self.folder / "local"
+        pkg.mkdir(exist_ok=True)
+        (pkg / "a.nax").write_text("pub enum E { A, B } pub fn get()->E { return E.A; }")
+        (self.folder / "naxos.json").write_text(json.dumps({"dependencies": {"lib": "local"}}))
+        self.src.write_text('import "@lib/a.nax" as l; fn main(){print(l::get()==l::E.A);}')
+        opts = ("--bootstrap", self.seed)
+        result = invoke("pkg", "lock", self.src, *opts)
+        self.assertEqual(result[0], 0, result)
+        for mode in MODES:
+            self.assertEqual(invoke("run", self.src, *opts, "--mode", mode, "--locked"),
+                             (0, b"true\n", b""))
+        exe = self.folder / "bridge.exe"
+        args = ("build", self.src, *opts, "-g", "--incremental", "-o", exe)
+        self.assertEqual(invoke(*args)[0], 0)
+        self.assertIn(b"up to date", invoke(*args)[1])
+        self.assertEqual(subprocess.check_output([exe]), b"true\n")
+        self.src.write_text('fn a(){let n = missing;} fn main(){print(unknown);}')
+        status, _, err = invoke("check", self.src, *opts)
+        self.assertEqual(status, 1)
+        self.assertEqual(err.count(b"error:"), 2)
+
+    @unittest.skipUnless(HOST_SUPPORTED, "self-hosting verification on Linux x86-64")
+    def test_shared_llvm_fixed_point(self):
+        compiler = self.folder / "gen2"
+        status, _, err = invoke("build", COMPILER, "--bootstrap", self.seed, "-O1", "-o", compiler)
+        self.assertEqual(status, 0, err)
+        args = ("emit", COMPILER, "-O0", "--kind", "llvm", "--bootstrap")
+        first = invoke(*args, self.seed)
+        self.assertEqual(first[0], 0, first[2])
+        self.assertEqual(first, invoke(*args, compiler))

@@ -10,9 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from naxos.bytecode import Function, Instruction, Program, BRANCHES
+from naxos.bootstrap import decode
 from naxos.compiler import compile_source
-from naxos.lexer import Token, Diagnostic, string_value
+from naxos.lexer import Diagnostic
 from naxos.vm import execute
 from naxos import ffi
 from tests import foreign
@@ -21,47 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / "bootstrap" / "compiler.nax"
 HOST_SUPPORTED = (sys.platform == "linux" and platform.machine() == "x86_64"
                   and shutil.which(os.getenv("CLANG", "clang")))
-
-
-def decode(rows):
-    """Adapt the experimental register format to the existing VM for tests."""
-    functions = {}
-    externals = {}
-    path = ""
-    for index, line in enumerate(rows.decode().split("\n")[:-1], 1):
-        if line.startswith("source\t"):
-            path = bytes.fromhex(line.split("\t", 1)[1].replace("\\x", "")).decode()
-            continue
-        token = Token("row", "", index, 1, path)
-        if line.startswith("foreign\t"):
-            _, name, result, *params = line.split("\t")
-            externals[name] = params, result
-            continue
-        if line.startswith("fn\t"):
-            _, name, count, result, *types = line.split("\t")
-            fn = Function(name, int(count), result, types, [], token)
-            functions[name] = fn
-            continue
-        op, dst, args, row, column, data = line.split("\t", 5)
-        token = Token("row", "", int(row), int(column), path)
-        dst = None if dst == "-1" else int(dst)
-        args = tuple(map(int, args.split(","))) if args else ()
-        if op in BRANCHES or op in ("getfield", "setfield", "capture"):
-            data = int(data)
-        elif op == "const":
-            typ = fn.types[dst]
-            if typ == "str":
-                data = string_value(Token("string", data, index, 1))
-            elif typ == "bool":
-                data = data == "true"
-            elif typ == "float":
-                data = float(data)
-            else:
-                data = int(data)
-        elif op not in ("call", "extern", "address"):
-            data = None
-        fn.code.append(Instruction(token, op, dst, args, data))
-    return Program("<bootstrap>", functions, set(), externals)
 
 
 def run_vm(program, lib=None):
