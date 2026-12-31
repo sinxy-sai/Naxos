@@ -104,7 +104,19 @@ class Return(Node):
     value: Expr | None
 
 
-Stmt = Let | Assign | ExprStmt | If | While | For | LoopControl | Return
+@dataclass
+class Arm(Node):
+    names: list[Token]
+    body: list[Stmt]
+
+
+@dataclass
+class Match(Node):
+    value: Expr
+    arms: list[Arm]
+
+
+Stmt = Match | Let | Assign | ExprStmt | If | While | For | LoopControl | Return
 
 
 @dataclass

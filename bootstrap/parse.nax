@@ -173,6 +173,26 @@ fn block(p: Cursor) -> Node {
 fn statement(p: Cursor) -> Node {
     let t = peek(p);
     let mut stmt = node(t, t.kind, "");
+    if accept(p, "match") {
+        child(stmt, expression(p, 1));
+        need(p, "{");
+        while !p.bad && !accept(p, "}") {
+            let field = need(p, "name");
+            let arm = node(field, "arm", field.raw);
+            if accept(p, "(") {
+                while true {
+                    let name = need(p, "name");
+                    child(arm, node(name, "binding", name.raw));
+                    if !accept(p, ",") { break; }
+                }
+                need(p, ")");
+            }
+            need(p, "=>");
+            child(stmt, child(arm, block(p)));
+            accept(p, ",");
+        }
+        return stmt;
+    }
     if accept(p, "for") {
         stmt.value = need(p, "name").raw;
         need(p, "in");

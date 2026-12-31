@@ -211,6 +211,8 @@ class Lowerer:
                 self.expect_type(t, reg, self.fn.result)
                 self.emit(t, "ret", reg)
             return False
+        elif isinstance(stmt, ast.Match):
+            return self.match_statement(stmt)
         elif isinstance(stmt, ast.If):
             condition = self.expression(stmt.condition)
             self.expect_type(t, condition, "bool")
@@ -247,6 +249,56 @@ class Lowerer:
         else:
             raise AssertionError(stmt)
         return True
+
+    def match_statement(self, stmt):
+        subject = self.expression(stmt.value)
+        typ = self.types[subject]
+        variants = self.context.enums.get(typ)
+        if not variants:
+            raise Diagnostic(stmt.token, "expected an enum")
+        tag = subject
+        if self.context.boxed(typ):
+            tag = self.value(stmt.token, "getfield", "int", subject, data=0)
+        remaining = set(variants)
+        exits = []
+        live = False
+        for arm in stmt.arms:
+            t = arm.token
+            skip = None
+            fields = []
+            if not remaining:
+                raise Diagnostic(t, "unreachable match arm")
+            if t.text == "_":
+                remaining.clear()
+            else:
+                if t.text not in remaining:
+                    raise Diagnostic(t, "unknown or duplicate variant")
+                remaining.remove(t.text)
+                index = variants.index(t.text)
+                fields = self.context.payload(typ, index)
+                if remaining:
+                    num = self.value(t, "const", self.types[tag], data=index)
+                    ok = self.value(t, "==", "bool", tag, num)
+                    skip = self.emit(t, "br_false", ok)
+            if len(fields) != len(arm.names):
+                raise Diagnostic(t, "wrong number of bindings")
+            self.scopes.append({})
+            for i, (name, field) in enumerate(zip(arm.names, fields), 1):
+                if name.text != "_":
+                    dst = self.bind(name, field, False)
+                    self.emit(t, "getfield", subject, dst=dst, data=i)
+            if self.statements(arm.body):
+                live = True
+                if skip:
+                    exits.append(self.emit(t, "jump"))
+            self.scopes.pop()
+            if skip:
+                skip.data = len(self.code)
+        if remaining:
+            raise Diagnostic(stmt.token, "non-exhaustive match, missing " + ", ".join(sorted(remaining)))
+        for jump in exits:
+            jump.data = len(self.code)
+        return live
 
     def assigned_value(self, stmt: ast.Assign, old: int | None) -> int:
         right = self.expression(stmt.value)

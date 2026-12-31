@@ -74,3 +74,20 @@ class FeatureTests(unittest.TestCase):
         self.reject("enum E { V(int) } fn main(){ let e = E.V(false); }",
                     "enum E { V(int) } fn main(){ let e = E.V; }",
                     "enum E { V(int) } fn main(){ let e = E.V(1); e.tag = 3; }")
+
+    def test_match(self):
+        self.compare("""
+            enum E<T> { End, Data(T, str) }
+            fn unpack(e:E<int>) -> int {
+                match e { Data(i,s) => {print(s); return i;} End => {return 0;} }
+            }
+            fn main() {
+                let e = E::<int>.Data(7, "x" + "y");
+                collect();
+                print(unpack(e));
+                match E::<int>.End { Data(_,_) => {print(99);} _ => {print(2);} }
+            }
+        """, b"xy\n7\n2\n")
+        prefix = "enum E { A, B(int) } fn main(){ match E.A { "
+        self.reject(*(prefix + arms + " } }" for arms in (
+            "A => {}", "B => {} A => {}", "_ => {} B(i) => {}", "A => {} A => {}")))

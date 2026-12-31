@@ -27,13 +27,13 @@ class Diagnostic(Exception):
 
 
 KEYWORDS = set("""
-    extern struct enum vec map float import fn let mut if else while for in break continue return true false int bool str void
+    match extern struct enum vec map float import fn let mut if else while for in break continue return true false int bool str void
 """.split())
 TOKEN_RE = re.compile(
     r"(?P<space>[ \r\n\t\v\f]+)|(?P<comment>//[^\n]*)|(?P<block>/\*)"
     r"|(?P<name>[a-zA-Z_][a-zA-Z_0-9]*)|(?P<decimal>[0-9]+\.[0-9]+)|(?P<number>[0-9]+)"
     r'|(?P<string>"(?:[^"\\\n]|\\[^\n])*")'
-    r"|(?P<op>\.\.|[+\-*/%]=|->|==|!=|<=|>=|&&|\|\||[+\-*/%!=<>(){}\[\],.:;])"
+    r"|(?P<op>\.\.|[+\-*/%]=|=>|->|==|!=|<=|>=|&&|\|\||[+\-*/%!=<>(){}\[\],.:;])"
 )
 BLOCK_DELIM = re.compile(r"/\*|\*/")
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", '"': '"', "\\": "\\"}

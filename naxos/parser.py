@@ -152,6 +152,22 @@ class Parser:
 
     def statement(self) -> ast.Stmt:
         token = self.token
+        if self.accept("match"):
+            subject = self.expression()
+            self.expect("{")
+            arms = []
+            while not self.accept("}"):
+                label = self.expect("name")
+                names = []
+                if self.accept("("):
+                    names.append(self.expect("name"))
+                    while self.accept(","):
+                        names.append(self.expect("name"))
+                    self.expect(")")
+                self.expect("=>")
+                arms.append(ast.Arm(label, names, self.block()))
+                self.accept(",")
+            return ast.Match(token, subject, arms)
         if self.accept("if"):
             condition = self.expression()
             body = self.block()
