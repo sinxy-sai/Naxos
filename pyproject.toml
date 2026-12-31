@@ -32,4 +32,4 @@ naxos = "naxos.cli:main"
 packages = ["naxos"]
 
 [tool.setuptools.package-data]
-naxos = ["*.ll"]
+naxos = ["*.ll", "std/*.nax"]

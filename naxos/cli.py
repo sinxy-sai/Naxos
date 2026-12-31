@@ -31,6 +31,9 @@ def arguments() -> argparse.ArgumentParser:
     add = actions.add_parser("add")
     add.add_argument("name")
     add.add_argument("folder")
+    test = commands.add_parser("test", help="discover *_test.nax files and run test_* functions")
+    test.add_argument("source", type=Path, nargs="?", default=Path("."))
+    test.add_argument("--mode", choices=("vm", "jit", "aot"), default="vm")
     check = commands.add_parser("check", help="check syntax and types without executing")
     run = commands.add_parser("run", help="execute a program")
     run.add_argument("--mode", choices=("vm", "jit", "aot"), default="vm")
@@ -61,7 +64,43 @@ def native(program, opt, debug=False):
     return NativeCode(program, opt, debug)
 
 
+def run_tests(path, mode):
+    files = sorted(path.rglob("*_test.nax")) if path.is_dir() else [path]
+    failed = 0
+    total = 0
+    for file in files:
+        if file.suffix != ".nax":
+            raise ValueError("expected a .nax test file")
+        source = file.read_text("utf-8-sig")
+        project = Project(str(file))
+        try:
+            project.load(source, str(file), imports=True)
+        except Diagnostic as exc:
+            print(exc.render(exc.token.path, project.sources[exc.token.path]), file=sys.stderr)
+            failed += 1
+            continue
+        for fn in project.functions:
+            name = fn.token.text
+            if not name.startswith("test_") or fn.token.path != str(file):
+                continue
+            total += 1
+            if fn.params or fn.generics or fn.result != "bool":
+                print(f"{file} {name} must take no arguments and return bool", file=sys.stderr)
+                failed += 1
+                continue
+            wrapper = "\nfn main() -> int { if " + name + "() { return 0; } return 1; }"
+            status = dispatch(argparse.Namespace(command="run", source=file, mode=mode,
+                                                 locked=False, lib=None, O=1, argv=[],
+                                                 test_source=source + wrapper))
+            print(f"{file} {name} {'FAIL' if status else 'ok'}", flush=True)
+            failed += int(bool(status))
+    print(f"{total} tests, {failed} failures")
+    return int(bool(failed) or total == 0)
+
+
 def dispatch(args) -> int:
+    if args.command == "test":
+        return run_tests(args.source, args.mode)
     if args.command == "pkg" and args.action != "lock":
         packages.manage(args.action, getattr(args, "name", None), getattr(args, "folder", None))
         return 0
@@ -70,7 +109,8 @@ def dispatch(args) -> int:
         raise ValueError("source file must have the .nax extension")
     project = Project(str(path), recover=args.command == "check")
     try:
-        project.load(path.read_text("utf-8-sig"), str(path), imports=True)
+        source = getattr(args, "test_source", None)
+        project.load(source or path.read_text("utf-8-sig"), str(path), imports=True)
         program = compile_project(project)
     except Diagnostic as exc:
         project.errors.append(exc)

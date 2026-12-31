@@ -1,0 +1,23 @@
+pub fn sort<T>(items:vec[T], before:fn(T,T)->bool) {
+    for i in 1..len(items) {
+        let x = items[i];
+        let mut j = i;
+        while j > 0 && before(x,items[j-1]) {
+            items[j] = items[j-1];
+            j -= 1;
+        }
+        items[j] = x;
+    }
+}
+
+pub fn keys<T>(items:map[T]) -> vec[str] {
+    let result = vec[str]();
+    for key in items { push(result, key); }
+    return result;
+}
+
+pub fn transform<T,U>(items:vec[T], f:fn(T)->U) -> vec[U] {
+    let result = vec[U]();
+    for item in items { push(result, f(item)); }
+    return result;
+}

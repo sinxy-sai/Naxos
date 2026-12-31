@@ -1,0 +1,51 @@
+pub fn split(s:str, sep:str) -> vec[str] {
+    let out = vec[str]();
+    if len(sep) == 0 { push(out, s); return out; }
+    let mut start = 0;
+    let mut i = 0;
+    while i + len(sep) <= len(s) {
+        if slice(s, i, i + len(sep)) == sep {
+            push(out, slice(s, start, i));
+            i += len(sep);
+            start = i;
+        } else { i += 1; }
+    }
+    push(out, slice(s, start, len(s)));
+    return out;
+}
+
+pub fn join(values:vec[str], sep:str) -> str {
+    let mut out = "";
+    for i in 0..len(values) {
+        if i > 0 { out += sep; }
+        out += values[i];
+    }
+    return out;
+}
+
+pub fn replace(s:str, old:str, replacement:str) -> str {
+    return join(split(s, old), replacement);
+}
+
+fn space(c:int) -> bool { return c == 32 || (c >= 9 && c <= 13); }
+
+pub fn trim(s:str) -> str {
+    let mut lo = 0;
+    let mut hi = len(s);
+    while lo < hi && space(s[lo]) { lo += 1; }
+    while hi > lo && space(s[hi-1]) { hi -= 1; }
+    return slice(s, lo, hi);
+}
+
+// Input must be valid UTF-8. Return code point slices without copying bytes.
+pub fn chars(s:str) -> vec[str] {
+    let out = vec[str]();
+    let mut i = 0;
+    while i < len(s) {
+        let start = i;
+        i += 1;
+        while i < len(s) && s[i] >= 128 && s[i] < 192 { i += 1; }
+        push(out, slice(s, start, i));
+    }
+    return out;
+}

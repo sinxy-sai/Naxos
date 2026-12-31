@@ -185,3 +185,35 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"true\nfalse\n124764\n1\n3\n-2\n")
         self.reject("fn main(){ print(to_int(5)); }","fn main(){ remove(vec[int](),\"a\"); }")
+
+    def test_library(self):
+        self.compare("""
+            import "std/math.nax" as math;
+            import "std/string.nax" as s;
+            import "std/convert.nax" as c;
+            import "std/collections.nax" as lists;
+            fn main(){
+                let items = s::chars(s::trim(" 中abc "));
+                print(s::join(items,"-"));
+                print(s::replace("foo,bar", ",", ":"));
+                print(math::clamp(9,1,4));
+                match c::parse_int("-9223372036854775808") { Some(n) => {print(n);} None => {} }
+                print(c::parse_int("9223372036854775808").tag);
+                let v = vec[int]();
+                push(v, 9);
+                push(v, 2);
+                lists::sort(v, fn(a:int,b:int)->bool{return a < b;});
+                print(v[0]);
+            }
+        """, "中-a-b-c\nfoo:bar\n4\n-9223372036854775808\n1\n2\n".encode())
+
+    def test_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "demo_test.nax"
+            path.write_text('import "std/test.nax" as t; fn test_sum()->bool{return t::equal(1+1,2);}')
+            for mode in MODES:
+                result = invoke("test", tmp, "--mode", mode)
+                self.assertEqual(result[0], 0, result)
+                self.assertIn(b"1 tests, 0 failures", result[1])
+            path.write_text("fn test_bad()->bool{return false;}")
+            self.assertEqual(invoke("test", path)[0], 1)
