@@ -138,3 +138,17 @@ class FeatureTests(unittest.TestCase):
             }
         """, b"nax!os\n6\n")
         self.reject("fn main(){ let mut n = 0; let f = fn(){ n += 1; }; }")
+
+    def test_methods(self):
+        self.compare("""
+            trait Read { fn get(self:Self) -> int; }
+            struct Counter { n:int }
+            impl Counter {
+                fn add(self:Counter, delta:int){ self.n += delta; }
+                fn get(self:Counter)->int{ return self.n; }
+            }
+            fn load<T:Read>(x:T) -> int { return x.get(); }
+            fn main(){ let c = Counter(2); c.add(3); print(load(c)); }
+        """, b"5\n")
+        self.reject("trait A { fn test(self:Self); } fn run<T:A>(x:T){} fn main(){ run(1); }",
+                    "struct S {} impl S { fn bad(n:int){} } fn main(){}")

@@ -229,6 +229,20 @@ fn validate_signatures(m: Module) {
             continue;
         }
         let generic = map[bool]();
+        if d.tag == "trait" {
+            generic["Self"] = true;
+            let members = map[bool]();
+            for method in d.kids {
+                if has(members, method.value) { problem(m, path, method, "duplicate trait method"); }
+                members[method.value] = true;
+                for param in method.kids[1].kids {
+                    if !valid_type(m, param.kids[0].value, generic) { problem(m, path, param, "unknown type"); }
+                }
+                let result = method.kids[2].value;
+                if result != "void" && !valid_type(m, result, generic) { problem(m, path, method, "unknown type"); }
+            }
+            continue;
+        }
         for param in d.generic {
             if has(generic, param) || param == d.value { problem(m, path, d, "invalid generic parameter"); }
             generic[param] = true;
@@ -243,12 +257,24 @@ fn validate_signatures(m: Module) {
         }
         let mut fields = d.kids[0].kids;
         if d.tag == "fn" {
+            if contains(d.value, 46) {
+                let receiver = d.kids[1].kids[0].kids[0].value;
+                if !has(m.decls, receiver) || m.decls[receiver].tag != "struct" {
+                    problem(m, path, d, "expected a struct receiver");
+                }
+            }
             let names = d.kids[0].kids;
             let mut k = 0;
             while k < len(names) {
                 let param = names[k].value;
                 if d.value == "main" || known(m, param) || has(generic, param) {
                     problem(m, path, names[k], "invalid generic parameter");
+                }
+                if len(names[k].kids) > 0 {
+                    let bound = names[k].kids[0].value;
+                    if !has(m.decls, bound) || m.decls[bound].tag != "trait" {
+                        problem(m, path, names[k], "unknown trait");
+                    }
                 }
                 generic[param] = true;
                 k = k + 1;
@@ -391,6 +417,23 @@ fn infer(f: Function, d: Node, args: vec[int], param: str) -> str {
     return "";
 }
 
+fn satisfies(m: Module, t: str, interface: Node) -> bool {
+    let actual = map[str]();
+    actual["Self"] = t;
+    for method in interface.kids {
+        let name = t + "." + method.value;
+        if !has(m.decls, name) { return false; }
+        let target = m.decls[name];
+        let fields = method.kids[1].kids;
+        if len(fields) != len(target.kids[1].kids) ||
+           subst(method.kids[2].value, actual) != target.kids[2].value { return false; }
+        for i in 0..len(fields) {
+            if subst(fields[i].kids[0].value, actual) != target.kids[1].kids[i].kids[0].value { return false; }
+        }
+    }
+    return true;
+}
+
 fn local_reg(f: Function, name: str) -> int {
     let mut i = len(f.locals);
     while i > 0 {
@@ -433,7 +476,7 @@ fn call(f: Function, n: Node) -> int {
     if !has(m.decls, head(name)) { return reject(f, n, "unknown function " + name); }
     let d = m.decls[head(name)];
     if d.tag != "struct" && name != head(name) { return reject(f, n, "unexpected type arguments"); }
-    if d.tag == "enum" { return reject(f, n, "cannot call enum"); }
+    if d.tag == "enum" || d.tag == "trait" { return reject(f, n, "cannot call type"); }
     let mut params = d.kids[0].kids;
     if d.tag != "struct" { params = d.kids[1].kids; }
     if len(params) != len(args) { return reject(f, n, "wrong argument count"); }
@@ -475,6 +518,9 @@ fn call(f: Function, n: Node) -> int {
             j = j + 1;
         }
         if depth > 32 { return reject(f, n, "generic specialization exceeds nesting limit"); }
+        if len(generics[i].kids) > 0 && !satisfies(m, t, m.decls[generics[i].kids[0].value]) {
+            return reject(f, n, "unsatisfied trait bound");
+        }
         actual[param] = t;
         if i == 0 { key = key + "<"; } else { key = key + ","; }
         key = key + t;
@@ -566,7 +612,21 @@ fn access(f: Function, n: Node, store: bool, stmt: Node) -> int {
         }
         return reject(f, n, "unknown variant");
     }
-    if n.tag == "method" { return reject(f, n, "expected enum"); }
+    if n.tag == "method" {
+        let obj = value(f, base);
+        let name = typ(f, obj) + "." + n.value;
+        if !has(decls, name) { return reject(f, n, "unknown method"); }
+        let method = decls[name];
+        let params = method.kids[1].kids;
+        if len(params) != len(n.kids) { return reject(f, n, "wrong argument count"); }
+        let values = one(obj);
+        for i in 1..len(params) {
+            let r = value(f, n.kids[i]);
+            require(f, n, r, params[i].kids[0].value);
+            push(values, r);
+        }
+        return produce(f, n, "call", method.kids[2].value, values, name);
+    }
     let obj = value(f, base);
     let t = typ(f, obj);
     let args = one(obj);
@@ -708,7 +768,11 @@ fn value(f: Function, n: Node) -> int {
         return produce(f, n, "getfield", fields[0], one(obj), "1");
     }
     if k == "binary" { return binary(f, n); }
-    if k == "member" || k == "method" || k == "index" { return access(f, n, false, n); }
+    if k == "member" || k == "method" || k == "index" {
+        let r = access(f, n, false, n);
+        if r < 0 { return reject(f, n, "void method has no value"); }
+        return r;
+    }
     if k == "call" {
         let r = call(f, n);
         if r < 0 { return reject(f, n, "void function has no value"); }
@@ -818,7 +882,9 @@ fn lower_statement(f: Function, n: Node, base: int) -> bool {
             access(f, target, true, n);
         }
     } else if k == "expr" {
-        if items[0].tag == "call" { call(f, items[0]); } else { value(f, items[0]); }
+        if items[0].tag == "call" { call(f, items[0]); }
+        else if items[0].tag == "method" { access(f, items[0], false, n); }
+        else { value(f, items[0]); }
     } else if k == "return" {
         let args = vec[int]();
         if len(items) == 1 {

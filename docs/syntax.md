@@ -329,3 +329,7 @@ match 对枚举表达式求值一次。各分支写作 Value(x, y) => { ... }，
 ### 匿名函数与闭包
 
 形如 fn(x:int) -> int { return x + delta; } 的表达式创建闭包。捕获创建时的绑定值，在闭包内为只读，引用类型仍共享对象。可跨作用域返回，环境由垃圾回收器管理。
+
+### 结构体方法与接口约束
+
+在 impl Item 内声明 fn size(self:Item) -> int { ... }，调用 item.size()。trait Sized { fn size(self:Self) -> int; } 声明接口。fn count<T:Sized>(x:T) -> int { return x.size(); } 在实例化时按方法签名检查接口并静态分派。当前 impl 用于非泛型结构体。

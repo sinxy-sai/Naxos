@@ -74,6 +74,11 @@ def compile_project(project: Project) -> Program:
                 types.validate(token, typ, types.params[name])
             except Diagnostic as exc:
                 project.report(exc)
+    for trait in project.traits:
+        try:
+            types.interface(trait)
+        except Diagnostic as exc:
+            project.report(exc)
     for fn in project.functions:
         name = fn.token.text
         if name in types.functions or name in BUILTINS or name in types.records or name in types.enums:
@@ -522,7 +527,22 @@ class Lowerer:
         t = expr.token
         name = t.text
         if expr.receiver:
-            return self.variant(t, expr.receiver, expr.args)
+            if isinstance(expr.receiver, ast.Name) and parts(expr.receiver.token.text)[0] in self.context.enums:
+                return self.variant(t, expr.receiver, expr.args)
+            base = self.expression(expr.receiver)
+            name = self.types[base] + "." + name
+            method = self.context.functions.get(name)
+            if not method or len(method.params) != len(expr.args) + 1:
+                raise Diagnostic(t, f"unknown method or invalid argument count for {name}")
+            args = [base]
+            for arg, (_, typ) in zip(expr.args, method.params[1:]):
+                r = self.expression(arg)
+                self.expect_type(arg.token, r, typ)
+                args.append(r)
+            if method.result == "void":
+                self.emit(t, "call", *args, data=name)
+                return None
+            return self.value(t, "call", method.result, *args, data=name)
         if expr.element:
             elem = self.resolve(t, expr.element)
             return self.value(t, "container", f"{name}[{elem}]")

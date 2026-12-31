@@ -138,6 +138,12 @@ class Function(Node):
     body: list[Stmt]
     generics: tuple[Token, ...] = ()
     external: bool = False
+    bounds: tuple[tuple[Token, Token], ...] = ()
+
+
+@dataclass
+class Trait(Node):
+    methods: list[Function]
 
 
 @dataclass

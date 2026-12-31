@@ -44,7 +44,26 @@ class Parser:
         items = []
         while self.token.kind != "eof":
             try:
-                if self.accept("struct"):
+                if self.token.kind in ("trait", "impl"):
+                    kind = self.take().kind
+                    owner = self.expect("name")
+                    self.expect("{")
+                    methods = []
+                    while not self.accept("}"):
+                        fn = self.function(signature=kind == "trait")
+                        if fn.external or fn.generics or not fn.params or fn.params[0][0].text != "self":
+                            raise Diagnostic(fn.token, "expected a method with a self parameter")
+                        expected = "Self" if kind == "trait" else owner.text
+                        if fn.params[0][1] != expected:
+                            raise Diagnostic(fn.token, "wrong receiver type")
+                        if kind == "impl":
+                            fn.token = replace(fn.token, text=owner.text + "." + fn.token.text)
+                        methods.append(fn)
+                    if kind == "trait":
+                        items.append(ast.Trait(owner, methods))
+                    else:
+                        items.extend(methods)
+                elif self.accept("struct"):
                     name = self.expect("name")
                     generics = self.generics()
                     self.expect("{")
@@ -78,31 +97,36 @@ class Parser:
                     raise
                 errors.append(exc)
                 # Only resume where a fresh top-level declaration can start.
-                while self.token.kind not in ("fn", "extern", "import", "struct", "enum", "eof"):
+                while self.token.kind not in ("fn", "extern", "import", "struct", "enum", "impl", "trait", "eof"):
                     self.take()
         return items
 
-    def function(self) -> ast.Function:
+    def function(self, signature=False) -> ast.Function:
         external = self.accept("extern")
         self.expect("fn")
         name = self.expect("name")
-        generics = self.generics()
+        bounds = []
+        generics = self.generics(bounds)
         self.expect("(")
         params = self.parameters(")")
         result = "void"
         if self.accept("->") and not self.accept("void"):
             result = self.value_type()
-        if external:
+        if external or signature:
             self.expect(";")
-            return ast.Function(name, params, result, [], tuple(generics), True)
-        return ast.Function(name, params, result, self.block(), tuple(generics))
+            return ast.Function(name, params, result, [], generics, external)
+        return ast.Function(name, params, result, self.block(), generics, bounds=tuple(bounds))
 
-    def generics(self):
+    def generics(self, bounds=None):
         if not self.accept("<"):
             return ()
-        names = [self.expect("name")]
-        while self.accept(","):
+        names = []
+        while True:
             names.append(self.expect("name"))
+            if bounds is not None and self.accept(":"):
+                bounds.append((names[-1], self.expect("name")))
+            if not self.accept(","):
+                break
         self.expect(">")
         return tuple(names)
 
