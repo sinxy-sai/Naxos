@@ -418,3 +418,7 @@ std/collections.nax 提供有序 Map<K,V>、Set<K> 和双栈 Queue<T>。构造�
 ### 捕获运行时错误和追踪调用点
 
 attempt 接收无参数且有返回值的函数，成功得到 Ok(value)，运行时错误得到 Err(reason)。它可以嵌套，保留之前发生的写操作。trace_calls(true) 让未捕获错误按调用顺序从内向外列出源码位置。编译错误、外部库进程崩溃与捕获前的分配失败不在保护范围。
+
+### 六个基础模块的扩展
+
+math 增加 gcd、取整与均值，string 支持查找、前后缀和 ASCII 大小写，convert 支持布尔解析和 2 到 36 进制格式化。collections 增加 filter、fold、reverse。fs 增加按行读取与可恢复写入。test 增加浮点容差与运行时错误断言。
