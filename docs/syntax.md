@@ -454,3 +454,7 @@ VM 收集时只计入当前指令活跃的根，LLVM 生成的程序在最后一
 ### 独立字节码 NXB v1
 
 emit demo.nax --kind nxb -o demo.nxb 生成带版本和 SHA-256 完整性校验的程序，run demo.nxb 在 VM 中直接运行，保留类型、资源上限和源位置。加载时检查指令、寄存器、跳转、入口与初始化。只运行可信程序，校验和不能认证作者，VM 仍可访问文件系统。v1 不载入外部库。
+
+### 独立自举与跨目标生成
+
+sh bootstrap/standalone.sh build/naxc 通过仓库内 C 种子完成两代自举与 IR 比较。emit 的 --target 支持 x86_64 和 AArch64 Linux 目标的 LLVM、汇编和对象文件。用独立编译器链接其他 Linux 目标时需要配套 sysroot，见 bootstrap/README.md。
